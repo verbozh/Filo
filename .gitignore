@@ -1,0 +1,5 @@
+bin/
+obj/
+*.pdb
+# capture personnelle : noms de fichiers et de lecteurs
+docs/apercu.png

@@ -1,0 +1,118 @@
+# Architecture
+
+| Fichier | Rôle |
+|---|---|
+| `src/util` | UTF-8/16, repli majuscules et accents, pool de threads, formats français |
+| `src/index` | volumes en mémoire, cache disque, suivi du journal NTFS |
+| `src/scan` | premier scan : parcours parallèle ou lecture de la MFT |
+| `src/watch` | lecteurs réseau : scan, notifications, reprise après coupure |
+| `src/search` | analyse de la requête, balayage AVX2, classement |
+| `src/render` | Direct3D 11, Direct2D, DirectWrite |
+| `src/ui` | interface en mode immédiat : thème, champs, boutons |
+| `src/shell` | Windows : dossiers, icônes, opérations, presse-papiers, glisser-déposer |
+| `src/app` | état, navigation, commandes, palette, session |
+| `src/options` | options, thèmes, leur fichier et leur panneau |
+| `src/views` | tout ce qui se dessine |
+| `src/main` | fenêtres, boucle de messages, instance unique |
+| `tests/bench` | tests du moteur et mesures |
+
+## Index
+
+Un volume est un ensemble de tableaux parallèles : parent, taille, date, attributs, position du nom. Les noms existent deux fois, tels quels et repliés (minuscules, sans accents). Une recherche balaie un seul bloc de texte contigu, réparti sur tous les cœurs.
+
+Vie d'un volume :
+
+1. **Premier lancement** : `NtQueryDirectoryFile` en parallèle, ou lecture de la MFT par un second processus élevé (`Filo.exe --mft`) qui transmet les enregistrements par un canal nommé et se ferme.
+2. **Lancements suivants** : lecture du cache, puis rattrapage du journal USN depuis la dernière position connue.
+3. **En direct** : lecture du journal toutes les 200 ms.
+
+Le journal est lu avec `FSCTL_READ_UNPRIVILEGED_USN_JOURNAL`, accessible sans droits. Contrepartie : il tait les noms, qu'on retrouve par identifiant avec `OpenFileById`.
+
+### Lecteurs réseau
+
+Pas de journal sur un partage : `netThread` écoute `ReadDirectoryChangesW`. L'écoute commence avant le scan et les changements reçus pendant celui-ci sont rejoués après, pour ne rien perdre.
+
+Une notification n'est qu'un indice : `reconcile` relit l'état réel de chaque chemin signalé. L'ordre d'arrivée et les doublons n'ont donc pas d'importance. Deux cas à part :
+
+- un dossier renommé garde son contenu sans rien relire ;
+- un dossier déplacé arrive comme « supprimé » puis « ajouté », sans son contenu : on le parcourt.
+
+Ces volumes ont des numéros attribués par Filo (`ntfs == false`). On y retrouve une entrée par chemin avec `Volume::findPath`, jamais avec le numéro de fichier de Windows.
+
+Un scan interrompu par une coupure est jeté en entier et l'ancien index reste en place.
+
+Pour tester sans serveur : `subst Q: un-dossier-vide`, puis `filo-bench.exe notify Q`. Ce dossier est vidé et supprimé pendant le test.
+
+### Pièges déjà rencontrés
+
+- NTFS réutilise les numéros d'enregistrement : un nouveau fichier illisible doit effacer l'ancienne entrée du même numéro.
+- Un même dossier peut apparaître à deux endroits ; on garde le premier, sinon les parents forment une boucle.
+- Les partages d'un même serveur annoncent le même numéro de série de volume. On les identifie par leur chemin réseau.
+- « Été » et « ete » se replient sur la même chaîne mais sont deux fichiers : `Volume::child` compare aussi les vrais noms.
+- Interroger un serveur éteint bloque plusieurs secondes : jamais depuis le thread de l'interface.
+- Renommer ajoute une entrée et marque l'ancienne comme morte. Changer le format du cache impose d'augmenter `CACHE_VERSION`.
+
+## Interface
+
+Chaque événement déclenche deux passes sur le même code : une passe logique sans dessin, puis le dessin. Sans événement, rien n'est redessiné.
+
+Une fenêtre contient un arbre de divisions, dont les feuilles sont des panneaux, qui contiennent des onglets. **Toute modification de cet arbre passe par `w.deferred`** : elle s'exécute après la passe, jamais pendant.
+
+Lecture de dossiers, icônes, miniatures, recherche et opérations sur les fichiers ont leurs propres threads, qui réveillent l'interface par `WM_APP_WAKE`.
+
+Les fichiers glissés (`app.carry`) sont suivis et dessinés par Filo tant que la souris reste dans la fenêtre. Dès qu'elle en sort, `dragFiles` passe la main à Windows, avec sa propre étiquette.
+
+Filo n'annonce jamais « déplacé » à la source d'un glisser-déposer : certaines applications supprimeraient alors elles-mêmes l'original.
+
+### Options
+
+Une option est un champ de `Settings` et une ligne du tableau `OPTS` (`options.cpp`) : le panneau, la recherche et le fichier `options.txt` en découlent. Après un changement, `applySettings` met à jour polices, thème et échelle de toutes les fenêtres. Un thème n'est qu'un fond et un texte : `makeTheme` calcule les autres teintes.
+
+### Dossiers dépliés
+
+`Tab::subs` garde le contenu des dossiers dépliés. `rebuild` l'ajoute à la suite des éléments du dossier (au-delà de `Tab::base`) et `sortOrder` trie chaque fratrie à part. Un élément ainsi ajouté s'identifie par `Item::hid` (son chemin) et non par son nom, qui peut exister à plusieurs niveaux. La surveillance du dossier couvre alors toute l'arborescence.
+
+### Mise à plat et filtre par type
+
+`Tab::flat` et `Tab::kinds` s'ajoutent à la requête. `viaIndex()` (recherche ou mise à plat) dit si la liste vient de l'index ou du dossier lu sur le disque.
+
+- À plat, chaque mot peut se trouver dans le nom ou dans le dossier relatif. `FlatDirs` (`search.cpp`) retient, dossier par dossier, les mots déjà trouvés : un chemin n'est examiné qu'une fois, quel que soit le nombre de fichiers dedans.
+- `Tab::kinds` contient des noms de types tels qu'affichés (« Word »). Le moteur, lui, reçoit des extensions (`"/"` pour les dossiers, `""` sans extension) ; `extsNamed` fait la conversion.
+- Le décompte par type n'est demandé (`SearchReq::tally`) que lorsque la liste des types est ouverte. Il est fait avant le filtre par type, sinon les types non cochés disparaîtraient.
+- `clearStep` défait une seule étape à la fois : texte, types, mise à plat. `Échap` et « précédent » passent par elle.
+
+### Cadre et accueil
+
+La fenêtre est peinte en `th.bg` ; chaque panneau, avec sa barre d'outils et son pied, est une feuille `th.panel` arrondie (`CARD`), séparée des autres par `EDGE`. Les onglets et la barre latérale sont posés sur le fond. Comme les coins sont arrondis, rien ne doit repeindre un panneau sur toute sa largeur.
+
+- `hubInfo` (`app.cpp`) fournit les derniers fichiers modifiés et la taille des dossiers. Il se rafraîchit au plus toutes les 5 secondes, seulement si l'index a changé et si l'accueil est affiché. Sa recherche occupe la place 0 du `Searcher`, qu'aucun onglet n'utilise.
+- Le champ de recherche de l'accueil a le même identifiant que celui de la barre d'outils : dès la première lettre, l'un remplace l'autre sans perdre le curseur.
+- Dans un volume NTFS, un dossier se retrouve par son identifiant de fichier et non par `findPath`, réservé aux volumes lus par chemin.
+- La police « Segoe UI » désigne celle du système : `setFonts` prend Segoe UI Variable si elle existe (Windows 11).
+
+### Superpositions
+
+Palette, menu, options et réglage de la vue se dessinent sur la couche 1 ; la liste déroulante des options, sur la couche 2. Un widget ne reçoit la souris que si sa couche est la plus haute.
+
+### Noms, types et dates affichés
+
+- `showLeaf` donne le nom à montrer pour un dossier (« Bureau » pour `Desktop`), `shownName` celui d'une ligne. `Row::name` reste le vrai nom : lui seul sert aux opérations sur les fichiers.
+- `typeName` traduit une extension ; ajouter un type = une entrée dans sa table. Sans traduction, l'extension s'affiche en majuscules.
+- `fmtWhen` sert aux listes, `fmtDate` à l'infobulle, à l'inspecteur et au renommage par lot.
+- `nameNeed` ne mesure que les 40 noms les plus longs, une fois par contenu de dossier.
+
+### Couleur
+
+L'accent est réservé à la sélection, au champ actif, à l'action en cours, au panneau actif quand il y en a plusieurs et aux jauges des disques. Le reste est neutre ; `th.danger` signale un disque presque plein.
+
+### Icônes
+
+Disques, dossiers personnels et fichiers portent l'icône que Windows leur donne (`iconFor`), pour que l'utilisateur retrouve ses repères. Les boutons utilisent la police d'icônes de Windows 11. Ne pas dessiner de pictogrammes maison.
+
+## Essayer sans toucher à ses réglages
+
+```powershell
+$env:FILO_PROFILE = 'test'; .\bin\Filo.exe
+```
+
+L'instance a ses propres données, son propre verrou et ses propres fenêtres.

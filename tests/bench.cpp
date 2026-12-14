@@ -1,0 +1,148 @@
+// Banc d'essai + tests du moteur d'index (sans interface).
+//   filo-bench test           tests unitaires
+//   filo-bench walk C         scan complet, recherches, vérification, cache
+//   filo-bench mft C          idem par la MFT (demande l'élévation)
+//   filo-bench live C         cache + rattrapage du journal + suivi en direct
+//   filo-bench net N [6]      scan d'un lecteur réseau (lecture seule), avec 6 threads
+//   filo-bench notify Q       suivi par notifications sur Q:, un disque local d'essai (subst) traité comme un partage
+#include "../src/index.h"
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+
+static int failed = 0, passed = 0;
+#define CHECK(x) do { if (x) passed++; else { failed++; printf("  ECHEC ligne %d : %s\n", __LINE__, #x); } } while (0)
+
+static void add(Batch& b, u32 id, u32 parent, const wchar_t* name, u64 size, u8 attr = 0, u32 t = 1000) {
+    string n = toUtf8(name); b.recs.push_back({size, id, parent, t, (u16)n.size(), attr, 0}); b.names += n;
+}
+static vector<wstring> find(Engine& e, const wchar_t* q, Sort s = Sort::Relevance, bool desc = false, u32 scope = 0) {
+    SearchReq r; r.text = q; r.sort = s; r.desc = desc; if (scope) r.scoped = true, r.scopeVol = 'C', r.scopeId = scope;
+    SearchRes o; e.search(r, o); vector<wstring> v; for (u32 x : o.refs) v.push_back(o.vol(x).path(SearchRes::ent(x))); return v;
+}
+static void unit() {
+    Engine e; auto v = std::make_shared<Volume>(); vector<Batch> b(2);
+    add(b[0], 100, 5, L"Projets", 0, A_DIR); add(b[0], 101, 100, L"Élève.txt", 10); add(b[0], 102, 100, L"rapport final.PDF", 5000000);
+    add(b[0], 103, 100, L"rapport.docx", 20); add(b[1], 104, 5, L"Windows", 0, A_DIR); add(b[1], 105, 104, L"rapport.log", 30);
+    add(b[1], 106, 100, L"sous", 0, A_DIR); add(b[1], 107, 106, L"img10.png", 7); add(b[1], 108, 106, L"mon rapport.txt", 8); add(b[1], 109, 999, L"orphelin rapport", 8);
+    add(b[1], 110, 5, L"$Recycle.Bin", 0, A_DIR); add(b[1], 111, 110, L"rapport supprimé", 1);
+    v->build(b); e.vols.push_back(v);
+    auto r = find(e, L"rapport");
+    CHECK(r.size() == 4);  // ni orphelin ni corbeille
+    CHECK(r[0] == L"C:\\Projets\\rapport.docx" && r[1] == L"C:\\Projets\\rapport final.PDF" && r[2] == L"C:\\Projets\\sous\\mon rapport.txt" && r[3] == L"C:\\Windows\\rapport.log");
+    CHECK(find(e, L"eleve").size() == 1 && find(e, L"ÉLÈVE").size() == 1);
+    CHECK(find(e, L"ext:pdf").size() == 1 && find(e, L"*.pdf").size() == 1 && find(e, L"ext:pdf;docx").size() == 2);
+    CHECK(find(e, L"rapport !final").size() == 3 && find(e, L"final rapport").size() == 1 && find(e, L"\"rapport final\"").size() == 1);
+    CHECK(find(e, L"img*.png").size() == 1 && find(e, L"img??.png").size() == 1 && find(e, L"img?.png").empty());
+    CHECK(find(e, L"taille:>1mo").size() == 1 && find(e, L"taille:<15 type:fichier").size() == 3);
+    { FILETIME f; GetSystemTimeAsFileTime(&f); u32 now = ftToUnix((u64)f.dwHighDateTime << 32 | f.dwLowDateTime); CHECK(fmtWhen(now).rfind(L"Aujourd'hui ", 0) == 0); CHECK(fmtWhen(now - 86400).rfind(L"Hier ", 0) == 0); CHECK(fmtWhen(now - 40 * 86400) == fmtDate(now - 40 * 86400).substr(0, 10)); }
+    CHECK(typeName(L"lnk") == L"Raccourci" && typeName(L"png") == L"Image PNG" && typeName(L"xyz") == L"XYZ" && typeName(L"") == L"Fichier"); { auto x = extsNamed(L"Word"); CHECK(x.size() == 4 && std::count(x.begin(), x.end(), L"docx") && extsNamed(L"XYZ") == vector<wstring>{L"xyz"}); }
+    CHECK(find(e, L"projets\\sous").size() == 3 && find(e, L"dossier:").size() == 3);
+    CHECK(find(e, L"rapport", Sort::Name, false, 106).size() == 1 && find(e, L"", Sort::Size, true)[0] == L"C:\\Projets" && find(e, L"zzz").empty());
+    CHECK(v->size[v->find(100)] == 5000045 && v->files[v->find(100)] == 5 && v->size[0] == 5000076);
+    // à plat : les fichiers seulement, le terme peut être dans le chemin relatif, les noms d'abord
+    { SearchReq r; r.scoped = r.flat = r.tally = true; r.scopeVol = 'C'; r.scopeId = 100; auto go = [&] { SearchRes o; e.search(r, o); return o; };
+      auto o = go(); CHECK(o.refs.size() == 5 && o.total == 5 && o.exts.size() == 4);
+      r.text = L"sous"; o = go(); CHECK(o.refs.size() == 2 && o.total == 5); r.text = L"projets"; CHECK(go().refs.empty());  // le nom du dossier affiché ne compte pas
+      r.text = L"rapport !sous"; CHECK(go().refs.size() == 2); r.text = L""; r.kinds = {"txt"}; o = go(); CHECK(o.refs.size() == 2 && o.exts.size() == 4); r.scopeId = ROOT_ID; CHECK(go().total == 6);
+      SearchReq k; k.text = L"rapport"; k.kinds = {"docx"}; SearchRes p; e.search(k, p); CHECK(p.refs.size() == 1 && p.total == 4); k.text = L""; k.kinds = {"/"}; e.search(k, p); CHECK(p.refs.size() == 3); }
+    // mises à jour
+    Delta d; d.id = 106; d.parent = 5; d.name = "deplace"; d.attr = A_DIR; v->apply(d);
+    CHECK(find(e, L"img10")[0] == L"C:\\deplace\\img10.png" && v->size[v->find(100)] == 5000030 && v->size[v->find(106)] == 15 && v->size[0] == 5000076);
+    d = {}; d.id = 102; d.removed = true; v->apply(d);
+    CHECK(find(e, L"final").empty() && v->size[0] == 76 && v->files[v->find(100)] == 2);
+    d = {}; d.id = 200; d.parent = 106; d.name = toUtf8(L"nouveau é.txt"); d.size = 4; v->apply(d);
+    CHECK(find(e, L"nouveau e").size() == 1 && v->size[v->find(106)] == 19);
+    d = {}; d.id = 200; d.metaOnly = true; d.size = 104; v->apply(d); CHECK(v->size[v->find(106)] == 119);
+    // cache aller-retour + compactage
+    wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp); wstring f = wstring(tmp) + L"filo-test.bin"; v->serial = 42; v->journalId = 7; v->nextUsn = 9;
+    CHECK(v->save(f)); auto w = std::make_shared<Volume>(); w->serial = 42; CHECK(w->load(f) && w->nextUsn == 9 && w->live() == v->live());
+    w->compact(); Engine e2; e2.vols.push_back(w); CHECK(w->dead == 0 && find(e2, L"") == find(e, L"") && w->size[0] == v->size[0]);
+    { std::fstream s(f, std::ios::in | std::ios::out | std::ios::binary); s.seekp(120); s.write("\xff\xff\xff\xff\xff\xff\xff\xff", 8); }
+    Volume bad; bad.serial = 42; CHECK(!bad.load(f)); bad.serial = 1; CHECK(!bad.load(f)); DeleteFileW(f.c_str());
+    // volumes sans journal : accès par chemin
+    { auto p = std::make_shared<Volume>(); p->ntfs = false; vector<Batch> k(1); add(k[0], 16, 5, L"Été", 0, A_DIR); add(k[0], 17, 5, L"ete", 0, A_DIR); add(k[0], 18, 16, L"Note.TXT", 3); add(k[0], 19, 17, L"b.txt", 4); p->build(k); p->indexKids();
+      CHECK(p->findPath(L"") == 0 && p->id[p->findPath(L"Été\\note.txt")] == 18 && p->id[p->findPath(L"ETE\\B.txt")] == 19 && p->findPath(L"ete\\note.txt") == NONE && p->nextId == 20);
+      for (u32 i = 0; i < 5000; i++) { Delta x; x.id = p->nextId; x.parent = 16; x.name = "f" + std::to_string(i); x.size = 1; p->apply(x); }
+      CHECK(p->files[p->find(16)] == 5001 && p->findPath(L"été\\F4999") != NONE);
+      Delta x; x.id = 16; x.parent = 17; x.name = toUtf8(L"Été"); x.attr = A_DIR; p->apply(x); CHECK(p->findPath(L"été\\note.txt") == NONE && p->id[p->findPath(L"ete\\été\\note.txt")] == 18 && p->size[p->find(17)] == 5007);
+      x = {}; x.id = 17; x.removed = true; p->apply(x); CHECK(p->prune() == 5003 && p->live() == 1 && p->size[0] == 0); p->compact(); CHECK(p->count() == 1 && p->findPath(L"ete") == NONE); }
+    // chaînes
+    CHECK(toWide(toUtf8(L"aé€\U0001F600")) == L"aé€\U0001F600" && naturalCmp(L"img2", L"img10") < 0 && naturalCmp(L"a", L"a") == 0 && naturalCmp(L"a02", L"a2") == 0);
+    CHECK(parentOf(L"C:\\a\\b") == L"C:\\a" && parentOf(L"C:\\a") == L"C:\\" && parentOf(L"C:\\").empty() && parentOf(L"\\\\srv\\part").empty() && parentOf(L"\\\\srv\\part\\x") == L"\\\\srv\\part");
+    // balayage vectoriel contre version naïve
+    vector<Batch> rb(1); u32 rng = 1; auto rnd = [&] { rng = rng * 1664525 + 1013904223; return rng >> 16; };
+    vector<string> names; for (u32 i = 0; i < 60000; i++) { wstring n; for (u32 k = 1 + rnd() % 40; k--;) n += L"abc"[rnd() % 3]; names.push_back(toUtf8(n)); add(rb[0], 100 + i, 5, n.c_str(), 1); }
+    auto rv = std::make_shared<Volume>(); rv->build(rb); Engine e3; e3.vols.push_back(rv);
+    for (auto* q : {L"a", L"ab", L"abc", L"aabbcc", L"abcabcabc", L"cccccccccccc"}) { size_t k = 0; for (auto& n : names) k += n.find(toUtf8(q)) != string::npos; CHECK(find(e3, q).size() == k); }
+    printf("%d verifications, %d echecs\n", passed, failed);
+}
+static void queries(Engine& e) {
+    printf("%-28s %10s %9s\n", "requete", "resultats", "ms (med.)");
+    for (auto* q : {L"e", L"rapport", L"rapport final", L"ext:pdf", L"*.dll", L"system32\\drivers", L"taille:>100mo", L"date:semaine type:doc", L"introuvablexyz", L""}) {
+        SearchReq r; r.text = q; SearchRes o; vector<double> t;
+        for (int i = 0; i < 15; i++) { e.search(r, o); t.push_back(o.ms); }
+        std::sort(t.begin(), t.end()); printf("%-28ls %10zu %9.2f\n", *q ? q : L"(tout)", o.refs.size(), t[7]);
+    }
+}
+static void verify(Volume& v) {  // l'index doit désigner des fichiers réels
+    int ok = 0, n = 0; u32 rng = 12345;
+    while (n < 2000) { rng = rng * 1664525 + 1013904223; u32 e = 1 + rng % (v.count() - 1); if (v.attr[e] & A_DEAD || !v.reach(e)) continue; n++; ok += GetFileAttributesW((L"\\\\?\\" + v.path(e)).c_str()) != INVALID_FILE_ATTRIBUTES; }
+    printf("echantillon verifie sur disque : %d/%d chemins valides\n", ok, n);
+}
+int wmain(int argc, wchar_t** argv) {
+    SetConsoleOutputCP(CP_UTF8); foldTable();
+    wstring cmd = argc > 1 ? argv[1] : L"test"; wchar_t L = argc > 2 ? towupper(argv[2][0]) : 'C';
+    if (cmd == L"--mft" && argc > 3) return mftHelperMain(L, argv[3]);
+    if (cmd == L"test") { unit(); return failed; }
+    if (cmd == L"walk" || cmd == L"mft") {
+        Engine e; auto v = std::make_shared<Volume>(); v->letter = L; vector<Batch> b; wstring err; double t0 = nowMs();
+        if (cmd == L"walk" ? !walkVolume(L, true, cpuCount(), b, nullptr) : !mftFromHelper(nullptr, L, b, err)) { printf("echec : %s\n", toUtf8(err).c_str()); return 1; }
+        double t1 = nowMs(); v->build(b); double t2 = nowMs(); e.vols.push_back(v);
+        printf("%u entrees | lecture %.0f ms | construction %.0f ms | noms %.1f Mo\n", v->live(), t1 - t0, t2 - t1, v->names.size() / 1048576.0);
+        verify(*v); wstring f = appDataDir(true) + L"\\bench.bin"; t0 = nowMs(); v->save(f); t1 = nowMs(); Volume w; bool ok = w.load(f); printf("cache : ecriture %.0f ms, lecture %.0f ms (%s)\n", t1 - t0, nowMs() - t1, ok ? "ok" : "ECHEC"); DeleteFileW(f.c_str());
+        queries(e); return 0;
+    }
+    if (cmd == L"net") {
+        auto v = std::make_shared<Volume>(); v->letter = L; v->ntfs = false; vector<Batch> b; int th = argc > 3 ? _wtoi(argv[3]) : 6; double t0 = nowMs(); std::atomic<u32> n{0}; std::atomic<bool> end{false};
+        std::thread p([&] { for (int i = 1; !end; i++) { Sleep(100); if (i % 100 == 0) { printf("  %5.0f s  %u\n", (nowMs() - t0) / 1000, n.load()); fflush(stdout); } } });
+        bool ok = walkShare(wstring(1, L) + L":\\", ROOT_ID, 16, th, b, &n, nullptr); end = true; p.join(); double t1 = nowMs(); if (!ok) { printf("connexion perdue\n"); return 1; }
+        v->build(b); v->indexKids(); printf("%c: %u entrees en %.1f s (%d threads), construction %.0f ms\n", (char)L, v->live(), (t1 - t0) / 1000, th, nowMs() - t1); verify(*v); return 0;
+    }
+    if (cmd == L"notify") {
+        namespace fs = std::filesystem; Engine e; e.pretendNet = e.only = L; fs::path d = wstring(1, L) + L":\\"; e.start();
+        auto wait = [&](const char* what, auto f, int ms = 8000) { double t = nowMs(); while (nowMs() - t < ms) { if (f()) { printf("%-44s %5.0f ms\n", what, nowMs() - t); return; } Sleep(5); } printf("%-44s ECHEC\n", what); failed++; };
+        auto is = [&](const wchar_t* q, std::initializer_list<const wchar_t*> w) { auto r = find(e, q); if (r.size() != w.size()) return false; for (auto* x : w) if (std::find(r.begin(), r.end(), wstring(1, L) + L":\\" + x) == r.end()) return false; return true; };
+        auto live = [&] { for (auto& s : e.status()) if (s.letter == L) return s.live; return false; }; wait("scan et ecoute", live);
+        auto put = [&](const fs::path& p, int n) { std::ofstream(p) << string(n, 'x'); }; auto root = [&] { ReadGuard g(e.lock); return e.vols[0]->size[0]; };
+        fs::create_directories(d / L"zq-un" / L"deux"); put(d / L"zq-un" / L"deux" / L"zq-été.txt", 10); wait("creation de dossiers et fichier", [&] { return is(L"zq-ete", {L"zq-un\\deux\\zq-été.txt"}) && root() == 10; });
+        put(d / L"zq-un" / L"deux" / L"zq-été.txt", 70); wait("changement de taille", [&] { return root() == 70; });
+        fs::rename(d / L"zq-un", d / L"zq-trois"); wait("renommage d'un dossier plein", [&] { return is(L"zq-ete", {L"zq-trois\\deux\\zq-été.txt"}) && is(L"zq-un", {}); });
+        fs::create_directory(d / L"zq-autre"); fs::rename(d / L"zq-trois" / L"deux", d / L"zq-autre" / L"bougé"); wait("deplacement d'un dossier plein", [&] { return is(L"zq-ete", {L"zq-autre\\bougé\\zq-été.txt"}) && root() == 70; });
+        fs::rename(d / L"zq-autre", d / L"ZQ-AUTRE"); wait("changement de casse", [&] { return is(L"dossier:zq-autre", {L"ZQ-AUTRE"}); });
+        fs::create_directory(d / L"zq-lot"); for (int i = 0; i < 3000; i++) put(d / L"zq-lot" / (L"zq-f" + std::to_wstring(i)), 1); wait("3000 fichiers crees", [&] { return find(e, L"zq-f").size() == 3000 && root() == 3070; });
+        fs::remove_all(d / L"zq-lot"); wait("3000 fichiers supprimes", [&] { return find(e, L"zq-f").empty() && root() == 70; });
+        fs::remove_all(d / L"zq-autre"); fs::remove_all(d / L"zq-trois"); wait("suppression", [&] { return find(e, L"zq-").empty() && root() == 0 && e.total() == 1; });
+        // coupure : le dossier derrière le disque d'essai disparaît puis revient avec un contenu différent
+        put(d / L"zq-avant.txt", 5); wait("fichier avant coupure", [&] { return is(L"zq-avant", {L"zq-avant.txt"}); });
+        wchar_t dev[] = {L, L':', 0}, real[1024]; QueryDosDeviceW(dev, real, 1024); fs::path back = wstring(real).substr(4);  // \??\C:\...
+        auto off = [&] { for (auto& s : e.status()) if (s.letter == L) return s.offline; return false; };
+        fs::remove_all(back); wait("coupure detectee", off, 15000); printf("%-44s %s\n", "ancien index garde", is(L"zq-avant", {L"zq-avant.txt"}) ? "oui" : "non");
+        fs::create_directory(back); put(back / L"zq-apres.txt", 5); wait("reconnexion et nouveau scan", [&] { return live() && is(L"zq-a", {L"zq-apres.txt"}); }, 330000); fs::remove(back / L"zq-apres.txt");
+        printf("%d echec(s)\n", failed); return failed;
+    }
+    if (cmd == L"live") {
+        Engine e; double t0 = nowMs(); e.start(); auto wait = [&](auto f, int ms) { double t = nowMs(); while (nowMs() - t < ms) { if (f()) return nowMs() - t; Sleep(5); } return -1.0; };
+        wait([&] { return e.total() > 0; }, 300000); printf("index utilisable apres %.0f ms (%s entrees)\n", nowMs() - t0, toUtf8(fmtCount(e.total())).c_str());
+        wait([&] { for (auto& s : e.status()) if (s.letter == L) return s.live; return false; }, 60000); printf("journal rattrape apres %.0f ms\n", nowMs() - t0);
+        wchar_t tmp[MAX_PATH]; GetTempPathW(MAX_PATH, tmp); std::filesystem::path d = std::filesystem::canonical(tmp) / L"filo-live-tést"; std::filesystem::remove_all(d); std::filesystem::create_directory(d);
+        auto n = [&](const wchar_t* q) { return find(e, q).size(); };
+        std::ofstream(d / L"zqx-création.txt") << "hello"; printf("creation vue en %.0f ms\n", wait([&] { return n(L"zqx-creation") == 1; }, 5000));
+        std::filesystem::rename(d / L"zqx-création.txt", d / L"zqx-renommé.txt"); printf("renommage vu en %.0f ms\n", wait([&] { return n(L"zqx-renomme") == 1 && n(L"zqx-creation") == 0; }, 5000));
+        std::filesystem::rename(d, d.parent_path() / L"filo-live-bougé"); d = d.parent_path() / L"filo-live-bougé";
+        printf("deplacement du dossier vu en %.0f ms\n", wait([&] { auto r = find(e, L"zqx-renomme"); return r.size() == 1 && r[0].find(L"bougé") != wstring::npos; }, 5000));
+        std::filesystem::remove_all(d); printf("suppression vue en %.0f ms\n", wait([&] { return n(L"zqx-") == 0; }, 5000));
+        e.saveAll(); queries(e); return 0;
+    }
+    return 1;
+}

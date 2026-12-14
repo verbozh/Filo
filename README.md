@@ -1,0 +1,101 @@
+# Filo
+
+Explorateur de fichiers pour Windows 10/11, écrit en C++ et Direct2D. Interface en français.
+
+- fenêtres, panneaux et onglets, à diviser en glissant un onglet ou avec `Ctrl+D`
+- index de tous les disques, y compris les lecteurs réseau, mis à jour en direct
+- liste de tous les fichiers d'un dossier et de ses sous-dossiers, filtrable au clavier et par type
+- un seul `.exe`, pas d'installation, pas de droits administrateur
+
+## Compiler
+
+Il faut les Build Tools Visual Studio 2022 avec la charge de travail C++.
+
+```powershell
+.\build.ps1 -Run
+```
+
+L'exécutable est dans `bin\Filo.exe`. Autres options : `-Test` lance les tests du moteur, `-Debug` compile avec les symboles, `-BenchOnly` ne compile que le banc d'essai.
+
+## Recherche
+
+`Ctrl+F` cherche dans le dossier et ses sous-dossiers, `Ctrl+Maj+F` sur tous les disques. Majuscules et accents sont ignorés.
+
+| Saisie | Trouve |
+|---|---|
+| `rapport final` | les noms contenant les deux mots, dans n'importe quel ordre |
+| `"rapport final"` | l'expression exacte |
+| `rapport !brouillon` | sans le mot « brouillon » |
+| `*.pdf`, `ext:jpg;png` | par extension |
+| `img??.jpg` | `?` un caractère, `*` n'importe quoi |
+| `projets\2026` | dans le chemin complet |
+| `taille:>100mo`, `taille:1mo..5mo` | par taille |
+| `date:hier`, `date:semaine`, `date:2026-03` | par date de modification (`aujourdhui`, `mois`, `annee` aussi) |
+| `type:image` | `video`, `audio`, `doc`, `code`, `archive`, `exe`, `dossier`, `fichier` |
+| `dossier:photos` | seulement les dossiers |
+
+`Ctrl+Maj+E` affiche tous les fichiers des sous-dossiers dans une seule liste. `Ctrl+K` filtre par type. `Échap` annule, une étape à la fois.
+
+## Performances
+
+Mesures sur le PC de développement, disque C: de 890 000 éléments :
+
+| | |
+|---|---|
+| Premier scan | 13 à 26 s |
+| Relecture de l'index au lancement | 80 ms |
+| Recherche d'un nom | 1 ms |
+| `*.dll` (67 000 résultats) | 4 à 6 ms |
+| Une seule lettre (600 000 résultats) | 26 à 40 ms |
+| Recherche par chemin | 77 à 119 ms |
+| Mémoire | 160 à 220 Mo |
+
+Un partage réseau de 156 000 éléments est indexé en 10 s.
+
+## Raccourcis
+
+| | |
+|---|---|
+| `Ctrl+P` / `Ctrl+Maj+P` | aller à un fichier ou dossier / palette de commandes |
+| `Ctrl+,` | options |
+| `Ctrl+T`, `Ctrl+W`, `Ctrl+Tab` | onglets : ouvrir, fermer, suivant |
+| `Ctrl+Maj+PgPréc` / `Ctrl+Maj+PgSuiv` | décaler l'onglet à gauche / à droite |
+| `Ctrl+Maj+W` | fermer tous les onglets du panneau |
+| `Ctrl+Entrée` | ouvrir les dossiers sélectionnés dans de nouveaux onglets |
+| `Ctrl+E` | déplier ou replier un dossier sur place |
+| `Ctrl+Maj+E` | tous les fichiers des sous-dossiers dans une seule liste |
+| `Ctrl+K` | filtrer par type |
+| `Ctrl+D` / `Ctrl+Maj+D` | diviser à droite / en bas |
+| `F6` | panneau suivant |
+| `Ctrl+N` | nouvelle fenêtre |
+| `Ctrl+L` | modifier l'adresse |
+| `Alt+←` `Alt+→` `Alt+↑` | précédent, suivant, dossier parent |
+| `Espace` | inspecteur (aperçu et détails) |
+| `Ctrl+1` à `Ctrl+4` | vues détails, icônes, liste, colonnes (`Ctrl+molette` passe de l'une à l'autre) |
+| `F2` | renommer ; par lot si plusieurs éléments sont sélectionnés |
+| `Ctrl+Maj+N` | nouveau dossier |
+| `Ctrl+Maj+C` | copier le chemin |
+| `Ctrl+B` | ajouter ou retirer le signet |
+| `Ctrl+H` | fichiers cachés |
+| `Ctrl+Maj+B` | barre latérale |
+| `F12` | temps de dessin |
+
+## Renommage par lot
+
+`F2` avec plusieurs éléments sélectionnés. `{nom}` reprend le nom d'origine, `{n}` numérote, `{n:3}` numérote sur trois chiffres.
+
+## Données
+
+- `%LOCALAPPDATA%\Filo` : l'index. Supprimable, il est reconstruit au lancement.
+- `%APPDATA%\Filo` : session, signets et options. `options.txt` se modifie à la main quand Filo est fermé.
+
+Filo n'envoie rien sur Internet.
+
+## Limites
+
+- Les dossiers que vous n'avez pas le droit de lire ne sont pas indexés, et leur taille n'est pas comptée.
+- Les disques locaux non NTFS sont scannés au lancement, sans suivi en direct.
+- Les chemins `\\serveur\partage` sans lettre de lecteur ne sont pas indexés.
+- Jamais testés : l'indexation turbo (lecture de la MFT en administrateur), les disques amovibles et le glisser-déposer avec d'autres applications.
+
+Fonctionnement interne : [docs/architecture.md](docs/architecture.md)

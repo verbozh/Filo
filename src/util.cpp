@@ -1,0 +1,139 @@
+#include "util.h"
+#include <shlobj.h>
+
+const u16* foldTable() {
+    static const vector<u16> table = [] {
+        vector<wchar_t> in(65536), low(65536);
+        for (int i = 0; i < 65536; i++) in[i] = (wchar_t)i;
+        in[0] = L' ';
+        LCMapStringEx(LOCALE_NAME_INVARIANT, LCMAP_LOWERCASE, in.data(), 65536, low.data(), 65536, nullptr, nullptr, 0);
+        vector<u16> t(65536);
+        for (int i = 0; i < 65536; i++) t[i] = low[i];
+        auto strip = [&](int a, int b) {  // lettre accentuée -> lettre de base
+            for (int i = a; i <= b; i++) {
+                wchar_t c = low[i], d[8];
+                if (FoldStringW(MAP_COMPOSITE, &c, 1, d, 8) > 1) t[i] = d[0];
+            }
+        };
+        strip(0xC0, 0x24F); strip(0x1E00, 0x1EFF);
+        for (int i = 0x300; i <= 0x36F; i++) t[i] = 0;  // diacritiques combinants (noms venant de macOS)
+        t[0x2019] = t[0x2018] = '\''; t[0xA0] = ' ';
+        return t;
+    }();
+    return table.data();
+}
+
+int cpuCount() { static int n = std::max(1u, std::thread::hardware_concurrency()); return n; }
+
+namespace {
+struct Pool {
+    struct Job { const std::function<void(int)>* f; int n; std::atomic<int> next{0}, done{0}, users{0}; int limit; };
+    std::mutex m; std::condition_variable cv; std::condition_variable fin; vector<Job*> jobs;
+    Pool() { for (int i = 0; i < cpuCount() - 1; i++) std::thread([this] { run(); }).detach(); }
+    static void work(Job& j) { for (int i; (i = j.next++) < j.n;) { (*j.f)(i); j.done++; } }
+    Job* pick() { for (Job* j : jobs) if (j->next < j->n && j->users < j->limit) return j; return nullptr; }
+    void run() {
+        std::unique_lock l(m);
+        for (;;) {
+            Job* j = nullptr;
+            cv.wait(l, [&] { return (j = pick()) != nullptr; });
+            j->users++; l.unlock(); work(*j); l.lock(); j->users--; fin.notify_all();
+        }
+    }
+};
+}
+void parallelFor(int n, const std::function<void(int)>& f, int maxThreads) {
+    if (n <= 0) return;
+    if (n == 1 || maxThreads == 1) { for (int i = 0; i < n; i++) f(i); return; }
+    static Pool* pool = new Pool;  // jamais détruit : les threads vivent jusqu'à la fin du processus
+    Pool::Job j; j.f = &f; j.n = n; j.limit = maxThreads ? maxThreads - 1 : 1 << 20;
+    { std::lock_guard l(pool->m); pool->jobs.push_back(&j); }
+    pool->cv.notify_all();
+    Pool::work(j);
+    std::unique_lock l(pool->m);
+    std::erase(pool->jobs, &j);
+    pool->fin.wait(l, [&] { return j.users == 0 && j.done == j.n; });
+}
+
+wstring fmtCount(u64 n) {
+    wstring d = std::to_wstring(n), o;
+    for (size_t i = 0; i < d.size(); i++) { if (i && (d.size() - i) % 3 == 0) o += L'\u202F'; o += d[i]; }
+    return o;
+}
+wstring fmtSize(u64 b) {
+    if (b < 1024) return std::to_wstring(b) + L" o";
+    static const wchar_t* U[] = {L"Ko", L"Mo", L"Go", L"To", L"Po"};
+    double v = b / 1024.0; int u = 0;
+    while (v >= 999.5 && u < 4) v /= 1024, u++;
+    wchar_t s[32]; swprintf_s(s, v < 9.995 ? L"%.2f %s" : v < 99.95 ? L"%.1f %s" : L"%.0f %s", v, U[u]);
+    for (wchar_t* p = s; *p; p++) if (*p == '.') *p = ',';
+    return s;
+}
+wstring fmtDate(u32 t) {
+    if (!t) return L"";
+    u64 ft = unixToFt(t); SYSTEMTIME u, s;
+    FileTimeToSystemTime((FILETIME*)&ft, &u); SystemTimeToTzSpecificLocalTime(nullptr, &u, &s);
+    wchar_t b[32]; swprintf_s(b, L"%02d/%02d/%04d %02d:%02d", s.wDay, s.wMonth, s.wYear, s.wHour, s.wMinute);
+    return b;
+}
+wstring fmtWhen(u32 t) {
+    if (!t) return L""; u64 ft = unixToFt(t), now; GetSystemTimePreciseAsFileTime((FILETIME*)&now); SYSTEMTIME u, s, n; i64 day[2]; int k = 0;
+    for (u64* v : {&ft, &now}) { FileTimeToSystemTime((FILETIME*)v, &u); SYSTEMTIME& o = k ? n : s; SystemTimeToTzSpecificLocalTime(nullptr, &u, &o); SYSTEMTIME d{o.wYear, o.wMonth, 0, o.wDay}; FILETIME f; SystemTimeToFileTime(&d, &f); day[k++] = *(i64*)&f / 864000000000; }
+    i64 ago = day[1] - day[0]; wchar_t b[40];
+    if (ago == 0 || ago == 1) swprintf_s(b, L"%s %02d:%02d", ago ? L"Hier" : L"Aujourd'hui", s.wHour, s.wMinute); else swprintf_s(b, L"%02d/%02d/%04d", s.wDay, s.wMonth, s.wYear);
+    return b;
+}
+static std::unordered_map<wstring, wstring>& typeNames() {
+    static std::unordered_map<wstring, wstring> names = [] {
+        std::unordered_map<wstring, wstring> m; m[L""] = L"Fichier";
+        auto add = [&](std::initializer_list<const wchar_t*> e, const wchar_t* n, bool tag = false) { for (auto* x : e) { wstring u = x; for (auto& c : u) c = towupper(c); m[x] = tag ? n + (L" " + u) : n; } };
+        add({L"lnk"}, L"Raccourci"); add({L"url", L"website"}, L"Lien web"); add({L"txt", L"log"}, L"Texte"); add({L"md"}, L"Markdown"); add({L"ini", L"cfg", L"conf", L"inf"}, L"Configuration"); add({L"csv"}, L"Tableau CSV"); add({L"rtf"}, L"Texte RTF");
+        add({L"doc", L"docx", L"docm", L"dotx"}, L"Word"); add({L"xls", L"xlsx", L"xlsm", L"xlsb", L"xltx"}, L"Excel"); add({L"ppt", L"pptx", L"pptm", L"ppsx"}, L"PowerPoint"); add({L"vsd", L"vsdx"}, L"Visio"); add({L"one"}, L"OneNote"); add({L"accdb", L"mdb"}, L"Access"); add({L"msg", L"eml"}, L"E-mail"); add({L"pst", L"ost"}, L"Données Outlook");
+        add({L"jpg", L"jpeg", L"png", L"gif", L"bmp", L"webp", L"tif", L"tiff", L"svg", L"heic", L"psd"}, L"Image", true); add({L"ico"}, L"Icône"); add({L"mp4", L"mkv", L"avi", L"mov", L"wmv", L"webm"}, L"Vidéo", true); add({L"mp3", L"wav", L"flac", L"m4a", L"ogg", L"wma"}, L"Audio", true);
+        add({L"zip", L"7z", L"rar", L"tar", L"gz", L"cab"}, L"Archive", true); add({L"iso", L"vhd", L"vhdx"}, L"Disque", true); add({L"exe", L"com"}, L"Application"); add({L"msi", L"msix", L"appx"}, L"Installeur"); add({L"dll"}, L"Bibliothèque"); add({L"sys"}, L"Pilote"); add({L"ttf", L"otf", L"ttc"}, L"Police");
+        add({L"ps1", L"psm1"}, L"PowerShell"); add({L"bat", L"cmd"}, L"Script Windows"); add({L"vbs"}, L"Script VBS"); add({L"reg"}, L"Registre"); add({L"rdp"}, L"Bureau à distance"); add({L"html", L"htm"}, L"Page web"); add({L"tmp"}, L"Temporaire"); add({L"bak"}, L"Sauvegarde");
+        return m;
+    }();
+    return names;
+}
+vector<wstring> extsNamed(const wstring& type) { vector<wstring> v; for (auto& [e, n] : typeNames()) if (n == type) v.push_back(e); std::sort(v.begin(), v.end()); return v; }
+const wstring& typeName(const wstring& ext) {
+    auto& names = typeNames(); auto i = names.find(ext); if (i == names.end()) { wstring u = ext; for (auto& c : u) c = towupper(c); if (u.size() > 12) u = L"Fichier"; i = names.emplace(ext, u).first; }  // inconnu : l'extension elle-même
+    return i->second;
+}
+int naturalCmp(const wchar_t* a, const wchar_t* b) {
+    auto dig = [](wchar_t c) { return c >= '0' && c <= '9'; };
+    for (;;) {
+        if (dig(*a) && dig(*b)) {
+            while (*a == '0' && dig(a[1])) a++;
+            while (*b == '0' && dig(b[1])) b++;
+            const wchar_t *x = a, *y = b;
+            while (dig(*x)) x++;
+            while (dig(*y)) y++;
+            if (x - a != y - b) return x - a < y - b ? -1 : 1;
+            for (; a < x; a++, b++) if (*a != *b) return *a < *b ? -1 : 1;
+            continue;
+        }
+        if (*a != *b) return *a < *b ? -1 : 1;
+        if (!*a) return 0;
+        a++; b++;
+    }
+}
+wstring lastErrorText(DWORD e) {
+    wchar_t b[512] = {};
+    FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr, e, 0, b, 512, nullptr);
+    wstring s = b;
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+    return s;
+}
+const wstring& profileName() {
+    static const wstring p = [] { wchar_t b[64]; DWORD n = GetEnvironmentVariableW(L"FILO_PROFILE", b, 64); return n && n < 64 ? L"-" + wstring(b, n) : wstring(); }();
+    return p;
+}
+wstring appDataDir(bool local) {
+    PWSTR p = nullptr; wstring r;
+    if (SUCCEEDED(SHGetKnownFolderPath(local ? FOLDERID_LocalAppData : FOLDERID_RoamingAppData, 0, nullptr, &p))) r = p;
+    CoTaskMemFree(p);
+    r += L"\\" APP_NAME + profileName(); CreateDirectoryW(r.c_str(), nullptr);
+    return r;
+}
