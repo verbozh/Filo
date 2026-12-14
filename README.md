@@ -7,6 +7,10 @@ Explorateur de fichiers pour Windows 10/11, écrit en C++ et Direct2D. Interface
 - liste de tous les fichiers d'un dossier et de ses sous-dossiers, filtrable au clavier et par type
 - un seul `.exe`, pas d'installation, pas de droits administrateur
 
+## Télécharger
+
+`Filo.exe` est dans les [versions publiées](https://github.com/verbozh/Filo/releases). Il n'est pas signé : Windows peut afficher un avertissement au premier lancement.
+
 ## Compiler
 
 Il faut les Build Tools Visual Studio 2022 avec la charge de travail C++.
@@ -99,3 +103,7 @@ Filo n'envoie rien sur Internet.
 - Jamais testés : l'indexation turbo (lecture de la MFT en administrateur), les disques amovibles et le glisser-déposer avec d'autres applications.
 
 Fonctionnement interne : [docs/architecture.md](docs/architecture.md)
+
+## Licence
+
+[MIT](LICENSE)
