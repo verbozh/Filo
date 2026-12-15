@@ -3,14 +3,14 @@
 1 ICON "filo.ico"
 1 24 "app.manifest"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 0,3,0,0
-PRODUCTVERSION 0,3,0,0
+FILEVERSION 0,4,0,0
+PRODUCTVERSION 0,4,0,0
 BEGIN
   BLOCK "StringFileInfo" BEGIN BLOCK "040C04B0" BEGIN
     VALUE "FileDescription", "Filo - explorateur de fichiers"
     VALUE "ProductName", "Filo"
-    VALUE "FileVersion", "0.3.0"
-    VALUE "ProductVersion", "0.3.0"
+    VALUE "FileVersion", "0.4.0"
+    VALUE "ProductVersion", "0.4.0"
   END END
   BLOCK "VarFileInfo" BEGIN VALUE "Translation", 0x40C, 1200 END
 END
