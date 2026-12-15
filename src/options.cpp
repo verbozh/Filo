@@ -221,8 +221,7 @@ void drawOptions(Win& w, float W, float H) {
     Rect fb = q.cutR(30); if (ui->button(uid(&w, 406), fb, IC_DOC)) { w.optDirty = false; w.deferred.push_back([&w] { saveSettings(); openPath(w.h, optionsFile()); }); } ui->tooltip(fb, tr(L"Ouvrir le fichier des options"));
     gfx.text(q.cutL(28), IC_SEARCH, F_ICON, th.dim, A_CENTER); if (!pop && !hex) ui->focus = qid;
     int e = ui->edit(qid, q, w.opt, tr(L"Chercher une option"), F_UI, false); if (e & E_CHANGED) { w.optSel = 0; w.optTarget = 0; } if (e & E_ESC) { quit(); return; }
-    gfx.fill({b.x, b.y, b.w, 1}, th.line); Rect foot = b.cutB(34); gfx.fill({foot.x, foot.y, foot.w, 1}, th.line);
-    keyHints(foot, {{L"↑|↓", L"naviguer"}, {L"←|→", L"régler"}, {L"Entrée", L"changer"}, {L"Échap", L"fermer"}});
+    gfx.fill({b.x, b.y, b.w, 1}, th.line);
     // --- lignes
     Rect l = b.inset(6, 4); ui->clip(l); if (ui->hover(l)) w.optTarget -= in.wheel * ROWH * 2; bool moved = in.mx != lx || in.my != ly; if (!pop) lx = in.mx, ly = in.my;
     if (w.optReveal && !pop) { float y = w.optSel * ROWH; w.optTarget = std::clamp(w.optTarget, y + ROWH - l.h, y); w.optReveal = false; }

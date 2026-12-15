@@ -208,5 +208,4 @@ void openOptions(Win& w, const wstring& find = L""); void drawOptions(Win& w, fl
 
 // --- vues (views.cpp)
 void closeOverlay(Win& w);
-void keyHints(Rect r, std::initializer_list<std::pair<const wchar_t*, const wchar_t*>> v);
 void drawWindow(Win& w, float W, float H);

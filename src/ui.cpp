@@ -91,8 +91,8 @@ float UI::keycaps(Rect r, wstring_view keys0, bool sel, Align a, bool draw) {
     const wstring kt = keysText(wstring(keys0)); wstring_view keys = kt;  // « Maj » -> « Shift » en anglais
     if (keys.empty()) return 0; vector<wstring_view> v;
     for (size_t i = 0;;) { size_t e = keys.find(L'|', i); v.push_back(keys.substr(i, e == keys.npos ? e : e - i)); if (e == keys.npos) break; i = e + 1; }
-    float tot = -4; for (auto k : v) tot += gfx.width(k, F_SMALL) + 14;
-    if (draw) { float x = a == A_RIGHT ? r.r() - tot : r.x; for (auto k : v) { float w = gfx.width(k, F_SMALL) + 10; Rect b{x, r.y + (r.h - 18) / 2, w, 18}; gfx.fill(b, fade(th.hover, sel ? 2.f : 1.f), 4); gfx.stroke(b, sel ? fade(th.text, .5f) : th.line, 4); gfx.text(b, k, F_SMALL, sel ? th.text : th.dim, A_CENTER); x += w + 4; } }
+    wstring s; for (auto k : v) { if (!s.empty()) s += L"  "; s += k; }  // en clair, comme dans les menus de Windows
+    float tot = gfx.width(s, F_SMALL); if (draw) gfx.text(a == A_RIGHT ? Rect{r.r() - tot, r.y, tot, r.h} : Rect{r.x, r.y, tot, r.h}, s, F_SMALL, sel ? th.dim : th.faint);
     return tot;
 }
 

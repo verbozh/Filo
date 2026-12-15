@@ -19,10 +19,6 @@ static bool splitter(u64 id, Rect r, bool horiz) {
 static wstring shownName(const Row& r) { return !r.alias.empty() ? r.alias : r.isDir || (cfg.showExt && !isLink(r)) ? r.name : withoutExt(r.name); }
 static const wchar_t* viewName(const Tab& t) { return t.view == View::Details ? tr(L"Détails") : t.view == View::List ? tr(L"Liste") : t.view == View::Columns ? tr(L"Colonnes") : tr(L"Icônes"); }
 // Aide clavier en bas des panneaux : [touche] action
-void keyHints(Rect r, std::initializer_list<std::pair<const wchar_t*, const wchar_t*>> v) {
-    float tot = 0; for (auto& [k, t] : v) tot += ui->keycaps({}, k, false, A_LEFT, false) + gfx.width(tr(t), F_SMALL) + 22; tot -= 16; Rect x{r.x + std::max(12.f, (r.w - tot) / 2), r.y, r.w, r.h}; ui->clip(r);
-    for (auto& [k, t] : v) { x.cutL(ui->keycaps(x, k, false, A_LEFT) + 6); x.cutL(gfx.text(x, tr(t), F_SMALL, th.faint) + 16); } ui->unclip();
-}
 // Texte dont les lettres trouvées par la recherche sont colorées. fuzzy : accepte aussi les lettres dispersées.
 static float matchText(Rect r, const wstring& s, const vector<wstring>& terms, Font f, Color c, bool fuzzy) {
     float full = gfx.width(s, f); if (terms.empty()) return gfx.text(r, s, f, c);
@@ -53,16 +49,17 @@ static void drawSidebar(Win& w, Rect r) {
     if (ui->button(uid(&w, 10), {top.r() - 30, by, 28, 28}, IC_PANE)) w.deferred.push_back([&w] { w.sidebar = false; });
     ui->tooltip({top.r() - 30, by, 28, 28}, tr(L"Masquer la barre latérale (Ctrl+Maj+B)"));
 
-    Rect foot = r.cutB(34); if (ui->hover(foot)) gfx.fill(foot.inset(6, 3), th.hover, 6); bool scan = app.engine.scanning > 0;
+    bool scan = app.engine.scanning > 0, busy = scan || !app.indexTotal; Rect foot = busy ? r.cutB(34) : Rect{r.x, r.b(), r.w, 0}; if (busy && ui->hover(foot)) gfx.fill(foot.inset(6, 3), th.hover, 6);  // l'index ne se montre que pendant qu'il travaille
     if (!app.newVersion.empty() && cfg.updates) {  // discret : une ligne au-dessus de l'état de l'index
         Rect nv = r.cutB(30); if (ui->hover(nv)) gfx.fill(nv.inset(6, 2), th.hover, 6); Rect nx = nv.inset(16, 0); gfx.text(nx.cutL(18), IC_DOWNLOAD, F_ICON_S, th.accent);
         gfx.text(nx, trf(L"Filo {} est disponible", {app.newVersion.substr(app.newVersion[0] == L'v')}), F_SMALL, th.text);
         if (ui->clicked(uid(&w, 12), nv)) w.deferred.push_back([] { openNewVersion(); }); ui->tooltip(nv, tr(L"Ouvrir la page de téléchargement sur GitHub"));
     }
-    Rect fx = foot.inset(16, 0); gfx.text(fx.cutL(18), scan ? IC_REFRESH : IC_BOLT, F_ICON_S, scan ? th.dim : th.faint);
-    gfx.text(fx, scan ? tr(L"Indexation... ") + fmtCount(app.engine.scanned()) : app.indexTotal ? trf(L"{} éléments indexés", {fmtCount(app.indexTotal)}) : wstring(tr(L"Préparation de l'index")), F_SMALL, th.dim);
-    if (ui->clicked(uid(&w, 11), foot)) w.deferred.push_back([&w] { openOptions(w, L"index"); });
-    ui->tooltip(foot, tr(L"État de l'index"));
+    if (busy) {
+        Rect fx = foot.inset(16, 0); gfx.text(fx, scan ? tr(L"Indexation... ") + fmtCount(app.engine.scanned()) : wstring(tr(L"Préparation de l'index")), F_SMALL, th.dim);
+        if (ui->clicked(uid(&w, 11), foot)) w.deferred.push_back([&w] { openOptions(w, L"index"); });
+        ui->tooltip(foot, tr(L"État de l'index"));
+    }
 
     ui->clip(r); if (ui->hover(r)) w.sideTarget -= ui->in.wheel * 60;
     float y = r.y + 4 - w.sideScroll, y0 = y;
@@ -427,7 +424,7 @@ static void drawHome(Win& w, Tab& t, Rect r) {
     ui->clip(r); if (ui->hover(r)) t.target -= ui->in.wheel * 90; float y = r.y + (r.h > 520 ? 22 : 10) - t.scroll, y0 = y; int id = 0;
     // --- recherche : le même champ que celui de la barre d'outils, qui prend le relais dès la première lettre
     { Rect s{L, y, WD, 42}; u64 q = uid(&t, 5); bool on = ui->focus == q, h = ui->hover(s); gfx.fill(s, th.field, 8); gfx.stroke(s, on ? th.accent : h ? th.faint : th.line, 8, on ? 1.5f : 1); Rect x = s; gfx.text(x.cutL(42), IC_SEARCH, F_ICON, on ? th.accent : th.dim, A_CENTER);
-      if (!on && x.w > 360) x.cutR(ui->keycaps(x.inset(12, 0), L"Ctrl+F") + 20); int e = ui->edit(q, x, t.query, app.indexTotal ? trf(L"Rechercher parmi {} fichiers et dossiers", {fmtCount(app.indexTotal)}) : wstring(tr(L"Rechercher partout")), F_UI, false);
+      int e = ui->edit(q, x, t.query, tr(L"Rechercher partout"), F_UI, false);
       if (e & E_ESC) ui->focus = 0; if (e & E_CHANGED) { t.everywhere = true; runSearch(t, true); } y += 42 + 24; }
     auto title = [&](float x, float& at, const wchar_t* n) { gfx.text({x, at, 300, 24}, n, F_BOLD, th.text); at += 30; };
     auto act = [&](Rect b, const wstring& p, bool dir, int kind) {  // kind : 0 repère, 1 dossier récent, 2 fichier récent, 3 fichier modifié, 4 signet
@@ -573,7 +570,7 @@ static void drawPaletteBox(Win& w, float W, float H) {
     ui->focus = uid(&w, 101); int e = ui->edit(uid(&w, 101), q, w.pal, tr(L"Ouvrir ou développer un dossier, chercher un fichier, > pour une commande"), F_UI, false); ui->focus = uid(&w, 101);
     if (act) { if (act == 3) palUp(w); else palStep(w, act == 1 ? -1 : 1); return; } if (e & E_CHANGED) { fillPalette(w); w.palScroll = 0; return; } if (e & E_ESC) { closeOverlay(w); return; }
     // --- éléments
-    gfx.fill({b.x, b.y, b.w, 1}, th.line); Rect foot = b.cutB(34); if (n) gfx.fill({foot.x, foot.y, foot.w, 1}, th.line); Rect l = b.inset(5); ui->clip(l); if (ui->hover(l)) w.palTarget -= in.wheel * rh * 3; bool moved = in.mx != lx || in.my != ly; lx = in.mx; ly = in.my;
+    gfx.fill({b.x, b.y, b.w, 1}, th.line); Rect foot = n ? Rect{b.x, b.b(), b.w, 0} : b.cutB(34); Rect l = b.inset(5); ui->clip(l); if (ui->hover(l)) w.palTarget -= in.wheel * rh * 3; bool moved = in.mx != lx || in.my != ly; lx = in.mx; ly = in.my;
     if (w.palReveal) { w.palReveal = false; float y = w.palSel * rh; if (w.palSel == 1 && w.palItems[0].sec >= 0) y = 0; if (y < w.palTarget) w.palTarget = y; if (w.palSel * rh + rh > w.palTarget + l.h) w.palTarget = w.palSel * rh + rh - l.h; }
     int tog = -1; for (int i = std::max(0, (int)(w.palScroll / rh)); i < n; i++) {
         auto& it = w.palItems[i]; Rect r{l.x, l.y + i * rh - w.palScroll, l.w - 8, rh}; if (r.y > l.b()) break; if (ui->hover(r)) { if (moved) w.palSel = i; if (in.pressed[0]) { ui->active = 1; if (it.sec >= 0) tog = i; else pick = i, alt = in.mods & M_CTRL; } if (in.pressed[2]) tog = i, ui->active = 1; }
@@ -587,9 +584,6 @@ static void drawPaletteBox(Win& w, float W, float H) {
     ui->unclip(); if (n) { ui->scrollbar(uid(&w, 102), {b.r() - 11, l.y, 8, l.h}, n * rh, l.h, w.palTarget, w.palScroll); w.palScroll = ui->smooth(w.palScroll, w.palTarget); } if (w.palWait) ui->anim = true;
     if (tog >= 0) { expand(tog); return; }
     if (!n) gfx.text(foot, w.palWait ? tr(L"Lecture du dossier...") : path ? w.palJob->l.err ? tr(L"Dossier introuvable") : tr(L"Aucun élément") : tr(L"Aucun résultat"), F_SMALL, th.faint, A_CENTER);
-    else if (cmd) keyHints(foot, {{L"↑|↓", L"naviguer"}, {L"Entrée", L"exécuter"}, {L"Échap", L"fermer"}});
-    else if (path) keyHints(foot, {{L"↑|↓", L"naviguer"}, {L"Entrée", L"ouvrir"}, {L"Tab", L"développer"}, {L"Ctrl+Entrée", L"ouvrir ce dossier"}, {L"Échap", L"fermer"}});
-    else keyHints(foot, {{L"↑|↓", L"naviguer"}, {L"Entrée", L"ouvrir"}, {L"Tab", L"développer"}, {L"Ctrl+Entrée", L"voir dans son dossier"}, {L"Échap", L"fermer"}});
     if (pick < 0) return; if (alt && path) { wstring d = w.palDir; if (w.palJob->done() && w.palJob->l.err) { toast(w, trf(L"Introuvable : {}", {d}), true); return; } closeOverlay(w); w.deferred.push_back([&w, d] { navigate(w.tab(), d); }); return; }
     if (pick >= n) return; PalItem it = w.palItems[pick]; if (it.sec >= 0) { toggleSec(it.sec); return; }
     closeOverlay(w); w.deferred.push_back([&w, it, alt] { if (alt && !it.path.empty()) { Tab& t = w.tab(); navigate(t, parentOf(it.path)); t.wantSelect = {leafOf(it.path)}; refresh(t); } else if (it.fn) it.fn(); });
@@ -639,13 +633,14 @@ static void drawKindsBox(Win& w, float W, float H) {
 }
 static void drawMenuBox(Win& w, float W, float H) {
     wstring f = foldWide(w.menuFilter.s); vector<int> vis; for (int i = 0; i < (int)w.menu.size(); i++) { auto& m = w.menu[i]; if (f.empty() ? true : !m.sep && foldWide(m.label).find(f) != wstring::npos) vis.push_back(i); }
-    float mw = 200, mh = 40; for (auto& m : w.menu) if (!m.sep) mw = std::max(mw, gfx.width(m.label, F_UI) + ui->keycaps({}, m.keys, false, A_RIGHT, false) + 70); for (int i : vis) mh += w.menu[i].sep ? 9 : 28; mh += 5;
+    const bool filt = !w.menuFilter.s.empty(); float mw = 200, mh = filt ? 40 : 10; for (auto& m : w.menu) if (!m.sep) mw = std::max(mw, gfx.width(m.label, F_UI) + ui->keycaps({}, m.keys, false, A_RIGHT, false) + 70); for (int i : vis) mh += w.menu[i].sep ? 9 : 28; mh += 5;  // le champ de filtre n'apparaît qu'à la première lettre tapée
     Rect b{std::clamp(w.menuX, 4.f, std::max(4.f, W - mw - 4)), w.menuY, mw, mh}; if (b.b() > H - 4) b.y = std::max(4.f, w.menuY - mh > 4 ? w.menuY - mh : H - mh - 4);
     auto& in = ui->in; if ((in.pressed[0] || in.pressed[1]) && !b.has(in.mx, in.my)) { closeOverlay(w); ui->active = 1; return; }
     ui->sheet(b, th.line);
     auto step = [&](int d) { if (vis.empty()) return; int at = (int)(std::find(vis.begin(), vis.end(), w.menuSel) - vis.begin()); if (at == (int)vis.size()) at = d > 0 ? -1 : 0; for (int k = 0; k < (int)vis.size(); k++) { at = (at + d + (int)vis.size()) % (int)vis.size(); if (!w.menu[vis[at]].sep && w.menu[vis[at]].enabled) break; } w.menuSel = vis[at]; };
     if (in.key == VK_DOWN) step(1), in.key = 0; if (in.key == VK_UP) step(-1), in.key = 0; int pick = -1; if (in.key == VK_RETURN) { pick = w.menuSel; in.key = 0; }
-    Rect q = b.cutT(36).inset(8, 5); int e = ui->edit(uid(&w, 201), q, w.menuFilter, tr(L"Filtrer les actions")); ui->focus = uid(&w, 201); if (e & E_ESC) { closeOverlay(w); return; } if (e & E_CHANGED) { w.menuSel = -1; f = foldWide(w.menuFilter.s); for (int i = 0; i < (int)w.menu.size() && w.menuSel < 0; i++) if (!w.menu[i].sep && w.menu[i].enabled && foldWide(w.menu[i].label).find(f) != wstring::npos) w.menuSel = i; return; }
+    if (!filt) { b.cutT(5); if (in.key == VK_ESCAPE) { in.key = 0; closeOverlay(w); return; } if (in.ch > 32 && !(in.mods & (M_CTRL | M_ALT))) { w.menuFilter.insert(wstring(1, in.ch)); in.ch = 0; f = foldWide(w.menuFilter.s); w.menuSel = -1; for (int i = 0; i < (int)w.menu.size() && w.menuSel < 0; i++) if (!w.menu[i].sep && w.menu[i].enabled && foldWide(w.menu[i].label).find(f) != wstring::npos) w.menuSel = i; return; } }
+    Rect q = filt ? b.cutT(36).inset(8, 5) : Rect{}; int e = filt ? ui->edit(uid(&w, 201), q, w.menuFilter, tr(L"Filtrer les actions")) : 0; if (filt) ui->focus = uid(&w, 201); if (e & E_ESC) { closeOverlay(w); return; } if (e & E_CHANGED) { w.menuSel = -1; f = foldWide(w.menuFilter.s); for (int i = 0; i < (int)w.menu.size() && w.menuSel < 0; i++) if (!w.menu[i].sep && w.menu[i].enabled && foldWide(w.menu[i].label).find(f) != wstring::npos) w.menuSel = i; return; }
     static float lx, ly; bool moved = in.mx != lx || in.my != ly; lx = in.mx; ly = in.my;
     for (int i : vis) {
         auto& m = w.menu[i]; if (m.sep) { gfx.fill({b.x + 8, b.y + 4, b.w - 16, 1}, th.line); b.cutT(9); continue; } Rect r = b.cutT(28).inset(5, 0);
