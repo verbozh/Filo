@@ -187,6 +187,7 @@ void remoteBatch(Win& w, vector<std::pair<wstring, wstring>> names);
 void remoteCreate(Win& w, const wstring& dir, const wstring& name, bool folder);
 void remoteMode(Win& w, const wstring& path, u16 mode);
 void remoteOpen(Win& w, const wstring& path);
+bool zipLocked(Win& w, const wstring& path);  // dans une archive : prévient et répond vrai
 void remoteTerminal(Win& w, const wstring& path);
 void copyPaths(Win& w, const vector<wstring>& v, bool cut); bool pasteReady(); bool pasteFrom(Win& w, vector<wstring>& v, bool& cut);
 wstring modeText(u16 mode);

@@ -5,7 +5,7 @@
 
 static constexpr float TOP = 40, BAR = 44, FOOT = 28, CAPW = 138, EDGE = 6, CARD = 8;  // EDGE : marge autour des panneaux, CARD : leur arrondi
 
-static wstring plural(u64 n, const wchar_t* one, const wchar_t* many) { return fmtCount(n) + L" " + (n > 1 ? many : one); }
+static wstring plural(u64 n, const wchar_t* one, const wchar_t* many) { return fmtCount(n) + L" " + tr((english() ? n != 1 : n > 1) ? many : one); }
 static void goTo(Win& w, const wstring& p) { w.deferred.push_back([&w, p] { navigate(w.tab(), p); }); }
 static void goNewTab(Win& w, const wstring& p) { w.deferred.push_back([&w, p] { openTab(w, *w.focus, p, false); }); }
 
@@ -17,11 +17,11 @@ static bool splitter(u64 id, Rect r, bool horiz) {
     return d;
 }
 static wstring shownName(const Row& r) { return !r.alias.empty() ? r.alias : r.isDir || (cfg.showExt && !isLink(r)) ? r.name : withoutExt(r.name); }
-static const wchar_t* viewName(const Tab& t) { return t.view == View::Details ? L"Détails" : t.view == View::List ? L"Liste" : t.view == View::Columns ? L"Colonnes" : L"Icônes"; }
+static const wchar_t* viewName(const Tab& t) { return t.view == View::Details ? tr(L"Détails") : t.view == View::List ? tr(L"Liste") : t.view == View::Columns ? tr(L"Colonnes") : tr(L"Icônes"); }
 // Aide clavier en bas des panneaux : [touche] action
 void keyHints(Rect r, std::initializer_list<std::pair<const wchar_t*, const wchar_t*>> v) {
-    float tot = 0; for (auto& [k, t] : v) tot += ui->keycaps({}, k, false, A_LEFT, false) + gfx.width(t, F_SMALL) + 22; tot -= 16; Rect x{r.x + std::max(12.f, (r.w - tot) / 2), r.y, r.w, r.h}; ui->clip(r);
-    for (auto& [k, t] : v) { x.cutL(ui->keycaps(x, k, false, A_LEFT) + 6); x.cutL(gfx.text(x, t, F_SMALL, th.faint) + 16); } ui->unclip();
+    float tot = 0; for (auto& [k, t] : v) tot += ui->keycaps({}, k, false, A_LEFT, false) + gfx.width(tr(t), F_SMALL) + 22; tot -= 16; Rect x{r.x + std::max(12.f, (r.w - tot) / 2), r.y, r.w, r.h}; ui->clip(r);
+    for (auto& [k, t] : v) { x.cutL(ui->keycaps(x, k, false, A_LEFT) + 6); x.cutL(gfx.text(x, tr(t), F_SMALL, th.faint) + 16); } ui->unclip();
 }
 // Texte dont les lettres trouvées par la recherche sont colorées. fuzzy : accepte aussi les lettres dispersées.
 static float matchText(Rect r, const wstring& s, const vector<wstring>& terms, Font f, Color c, bool fuzzy) {
@@ -46,18 +46,18 @@ static void drawIcon(const wstring& path, const wstring& ext, bool dir, Rect r, 
 static void drawSidebar(Win& w, Rect r) {
     Rect top = r.cutT(TOP); Tab& t = w.tab(); const float by = (TOP - 28) / 2;
     ui->caption.push_back({top.x, top.y, top.w - 66, top.h});
-    { Rect g{top.r() - 60, by, 28, 28}; if (ui->button(uid(&w, 13), g, IC_GEAR)) w.deferred.push_back([&w] { openOptions(w); }); ui->tooltip(g, L"Options (Ctrl+,)"); }
+    { Rect g{top.r() - 60, by, 28, 28}; if (ui->button(uid(&w, 13), g, IC_GEAR)) w.deferred.push_back([&w] { openOptions(w); }); ui->tooltip(g, tr(L"Options (Ctrl+,)")); }
     Rect lg = top.inset(16, 0); Rect ic = lg.cutL(24); float ix = ic.x, iy = ic.y + ic.h / 2 - 8;
     gfx.fill({ix + 7, iy, 9, 9}, fade(th.accent, .35f), 2.5f); gfx.fill({ix + 3.5f, iy + 3.5f, 9, 9}, fade(th.accent, .65f), 2.5f); gfx.fill({ix, iy + 7, 9, 9}, th.accent, 2.5f);
     gfx.text(lg, APP_NAME, F_BOLD, th.text);
     if (ui->button(uid(&w, 10), {top.r() - 30, by, 28, 28}, IC_PANE)) w.deferred.push_back([&w] { w.sidebar = false; });
-    ui->tooltip({top.r() - 30, by, 28, 28}, L"Masquer la barre latérale (Ctrl+Maj+B)");
+    ui->tooltip({top.r() - 30, by, 28, 28}, tr(L"Masquer la barre latérale (Ctrl+Maj+B)"));
 
     Rect foot = r.cutB(34); if (ui->hover(foot)) gfx.fill(foot.inset(6, 3), th.hover, 6); bool scan = app.engine.scanning > 0;
     Rect fx = foot.inset(16, 0); gfx.text(fx.cutL(18), scan ? IC_REFRESH : IC_BOLT, F_ICON_S, scan ? th.dim : th.faint);
-    gfx.text(fx, scan ? L"Indexation... " + fmtCount(app.engine.scanned()) : app.indexTotal ? fmtCount(app.indexTotal) + L" éléments indexés" : wstring(L"Préparation de l'index"), F_SMALL, th.dim);
+    gfx.text(fx, scan ? tr(L"Indexation... ") + fmtCount(app.engine.scanned()) : app.indexTotal ? trf(L"{} éléments indexés", {fmtCount(app.indexTotal)}) : wstring(tr(L"Préparation de l'index")), F_SMALL, th.dim);
     if (ui->clicked(uid(&w, 11), foot)) w.deferred.push_back([&w] { openOptions(w, L"index"); });
-    ui->tooltip(foot, L"État de l'index");
+    ui->tooltip(foot, tr(L"État de l'index"));
 
     ui->clip(r); if (ui->hover(r)) w.sideTarget -= ui->in.wheel * 60;
     float y = r.y + 4 - w.sideScroll, y0 = y;
@@ -73,21 +73,21 @@ static void drawSidebar(Win& w, Rect r) {
         if (removable && h) { Rect c{e.r() - 26, e.y + 4, 22, 22}; if (ui->button(uid(&w, 21, id), c, IC_CLOSE)) { w.deferred.push_back([path] { toggleBookmark(path); }); ui->active = 0; return; } x.w -= 20; }
         gfx.text(x, name, F_UI, th.text);
         if (space) {  // place utilisée ; les chiffres sont dans l'infobulle et sur l'accueil
-            float used = 1 - (float)((double)d->free / d->total); Rect g{x.x, e.y + 29, x.w, 4}; gfx.fill(g, mix(th.bg, th.text, .16f), 2); g.w = std::max(4.f, g.w * used); gfx.fill(g, used > .9f ? th.danger : th.accent, 2); ui->tooltip(e, (d->full.empty() ? L"" : d->full + L"\n") + fmtSize(d->free) + L" libres sur " + fmtSize(d->total));
+            float used = 1 - (float)((double)d->free / d->total); Rect g{x.x, e.y + 29, x.w, 4}; gfx.fill(g, mix(th.bg, th.text, .16f), 2); g.w = std::max(4.f, g.w * used); gfx.fill(g, used > .9f ? th.danger : th.accent, 2); ui->tooltip(e, (d->full.empty() ? L"" : d->full + L"\n") + trf(L"{} libres sur {}", {fmtSize(d->free), fmtSize(d->total)}));
         }
         ui->dropZone(e, path);
         if (ui->clicked(uid(&w, 22, id), e)) goTo(w, path);
         if (ui->clicked(uid(&w, 22, id), e, 2)) goNewTab(w, path);
-        if (id < 400) return; if (online(path)) gfx.fill({e.r() - 16, e.y + e.h / 2 - 3, 6, 6}, th.accent, 3); ui->tooltip(e, toUrl(remoteRoot(path)) + (online(path) ? L", connecté" : L""));
+        if (id < 400) return; if (online(path)) gfx.fill({e.r() - 16, e.y + e.h / 2 - 3, 6, 6}, th.accent, 3); ui->tooltip(e, toUrl(remoteRoot(path)) + (online(path) ? tr(L", connecté") : L""));
         if (ui->clicked(uid(&w, 23, id), e, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, id, mx, my] { serverMenu(w, id - 400, mx, my); }); }
     };
-    entry(1, L"Accueil", L""); y += 6;
-    if (!app.bookmarks.empty()) { if (section(L"Signets", 1)) { int i = 0; for (auto& b : app.bookmarks) entry(100 + i++, showLeaf(b), b, nullptr, true); } y += 4; }
-    if (section(L"Emplacements", 4)) { int i = 0; for (auto& p : app.places) if (!isProfile(p)) entry(300 + i++, p.name, p.path); }
-    y += 4; if (section(L"Disques", 2)) { int i = 0; for (auto& d : app.drives) entry(200 + i++, d.label, d.path, &d); }
-    y += 4; if (section(L"Serveurs", 8)) {
+    entry(1, tr(L"Accueil"), L""); y += 6;
+    if (!app.bookmarks.empty()) { if (section(tr(L"Signets"), 1)) { int i = 0; for (auto& b : app.bookmarks) entry(100 + i++, showLeaf(b), b, nullptr, true); } y += 4; }
+    if (section(tr(L"Emplacements"), 4)) { int i = 0; for (auto& p : app.places) if (!isProfile(p)) entry(300 + i++, p.name, p.path); }
+    y += 4; if (section(tr(L"Disques"), 2)) { int i = 0; for (auto& d : app.drives) entry(200 + i++, d.label, d.path, &d); }
+    y += 4; if (section(tr(L"Serveurs"), 8)) {
         for (int i = 0; i < (int)sites.size(); i++) entry(400 + i, showLeaf(rootOf(sites[i].at)), sitePath(sites[i]));
-        Rect e{r.x + 6, y, r.w - 10, 30}; y += 30; bool h = ui->hover(e); if (h) gfx.fill(e.inset(0, 1), th.hover, 6); Rect x = e.inset(10, 0); gfx.text(x.cutL(24), IC_ADD, F_ICON_S, h ? th.text : th.faint); gfx.text(x, L"Ajouter un serveur", F_UI, h ? th.text : th.dim);
+        Rect e{r.x + 6, y, r.w - 10, 30}; y += 30; bool h = ui->hover(e); if (h) gfx.fill(e.inset(0, 1), th.hover, 6); Rect x = e.inset(10, 0); gfx.text(x.cutL(24), IC_ADD, F_ICON_S, h ? th.text : th.faint); gfx.text(x, tr(L"Ajouter un serveur"), F_UI, h ? th.text : th.dim);
         if (ui->clicked(uid(&w, 24), e)) w.deferred.push_back([&w] { editServer(w, -1); });
     }
     float ch = y - y0 + 10; ui->unclip();
@@ -121,7 +121,7 @@ static void dragLabel(float W, float H, const wstring& path, const wstring& ext,
 static void drawTabs(Win& w, Panel& p, Rect r, float W) {
     bool top = r.y < 1; Rect full = r; const float by = (TOP - 28) / 2;
     if (top && r.r() > W - EDGE - 1) r.cutR(CAPW - EDGE);
-    if (top && !w.sidebar && r.x < EDGE + 1) { Rect b = r.cutL(34); if (ui->button(uid(&w, 10), {b.x, by, 28, 28}, IC_PANE)) w.deferred.push_back([&w] { w.sidebar = true; }); ui->tooltip({b.x, by, 28, 28}, L"Afficher la barre latérale"); }
+    if (top && !w.sidebar && r.x < EDGE + 1) { Rect b = r.cutL(34); if (ui->button(uid(&w, 10), {b.x, by, 28, 28}, IC_PANE)) w.deferred.push_back([&w] { w.sidebar = true; }); ui->tooltip({b.x, by, 28, 28}, tr(L"Afficher la barre latérale")); }
     int n = (int)p.tabs.size(); float avail = r.w - 36, tw = std::clamp(avail / n, 90.f, 190.f); bool focused = w.focus == &p && !w.root->panel; int fit = std::max(1, (int)(avail / tw));
     if (fit < n) {  // trop d'onglets : la barre défile, flèches et molette
         Rect ar = r.cutL(44); avail -= 44; fit = std::max(1, (int)(avail / tw)); tw = std::max(40.f, avail / fit);
@@ -147,7 +147,7 @@ static void drawTabs(Win& w, Panel& p, Rect r, float W) {
         if (ui->dragging(id) && !app.drag.on && std::abs(ui->in.mx - ui->pressX) + std::abs(ui->in.my - ui->pressY) > 8) { app.drag.from = &p; app.drag.idx = i; app.drag.on = true; app.drag.win = &w; }
         ui->dropZone(b, t.path); if (!t.path.empty() && !close) ui->tooltip(b, toUrl(t.path));
     }
-    Rect add{x, r.y + by, 28, 28}; if (add.r() < r.r()) { if (ui->button(uid(&p, 4), add, IC_ADD)) w.deferred.push_back([&w, &p] { wstring q = cfg.newTab ? p.tab().path : L""; p.cur = (int)p.tabs.size() - 1; openTab(w, p, q); }); ui->tooltip(add, L"Nouvel onglet (Ctrl+T)"); x += 36; }
+    Rect add{x, r.y + by, 28, 28}; if (add.r() < r.r()) { if (ui->button(uid(&p, 4), add, IC_ADD)) w.deferred.push_back([&w, &p] { wstring q = cfg.newTab ? p.tab().path : L""; p.cur = (int)p.tabs.size() - 1; openTab(w, p, q); }); ui->tooltip(add, tr(L"Nouvel onglet (Ctrl+T)")); x += 36; }
     if (top) ui->caption.push_back({x, r.y, std::max(0.f, r.r() - x), r.h});
     // dépôt d'un onglet dans la barre
     if (app.drag.on && full.has(ui->in.mx, ui->in.my)) { int at = std::clamp(p.first + (int)std::round((ui->in.mx - x0) / tw), p.first, std::min(n, p.first + fit)); app.drag.over = &p; app.drag.zone = 4; app.drag.at = at; gfx.fill({x0 + (at - p.first) * tw - 1, r.y + 5, 2, r.h - 8}, th.accent, 1); }
@@ -159,22 +159,22 @@ static void drawTabs(Win& w, Panel& p, Rect r, float W) {
 static void drawToolbar(Win& w, Panel& p, Tab& t, Rect r) {
     Rect x = r.inset(8, 7); const bool hub = t.path.empty() && !t.searching();  // l'accueil a son propre champ de recherche
     auto nav = [&](int id, const wchar_t* ic, const wchar_t* tip, bool en, void (*fn)(Tab&)) { Rect b = x.cutL(30); x.cutL(2); if (ui->button(uid(&t, 10, id), b, ic, {}, false, en)) w.deferred.push_back([&t, fn] { fn(t); }); ui->tooltip(b, tip); };
-    nav(0, IC_BACK, L"Précédent (Alt+Gauche)", !t.back.empty() || t.viaIndex() || !t.kinds.empty(), goBack); if (r.w > 420) nav(1, IC_FWD, L"Suivant (Alt+Droite)", !t.fwd.empty(), goFwd); nav(2, IC_UP, L"Dossier parent (Alt+Haut, Retour arrière)", !t.path.empty(), goUp); nav(3, IC_HOME, L"Accueil (Alt+Origine)", !hub, [](Tab& t) { navigate(t, L""); }); x.cutL(6);
+    nav(0, IC_BACK, tr(L"Précédent (Alt+Gauche)"), !t.back.empty() || t.viaIndex() || !t.kinds.empty(), goBack); if (r.w > 420) nav(1, IC_FWD, tr(L"Suivant (Alt+Droite)"), !t.fwd.empty(), goFwd); nav(2, IC_UP, tr(L"Dossier parent (Alt+Haut, Retour arrière)"), !t.path.empty(), goUp); nav(3, IC_HOME, tr(L"Accueil (Alt+Origine)"), !hub, [](Tab& t) { navigate(t, L""); }); x.cutL(6);
     bool sf = ui->focus == uid(&t, 5); float sw = std::clamp(r.w * (sf || t.searching() ? .46f : .28f), 130.f, sf || t.searching() ? 420.f : 240.f);
     if (hub) t.everywhere = true; else {
     Rect s = x.cutR(sw); x.cutR(6);
-    if (!t.path.empty() && !isRemote(t.path) && r.w > 380) { Rect b = x.cutR(30); if (ui->button(uid(&t, 13), b, IC_FLAT, {}, t.flat)) w.deferred.push_back([&w, &t] { setFlat(w, t, !t.flat); }); ui->tooltip(b, t.flat ? L"Revenir au dossier (Ctrl+Maj+E)" : L"Tous les fichiers des sous-dossiers, dans une seule liste (Ctrl+Maj+E)"); x.cutR(6); }
+    if (!t.path.empty() && !isRemote(t.path) && r.w > 380) { Rect b = x.cutR(30); if (ui->button(uid(&t, 13), b, IC_FLAT, {}, t.flat)) w.deferred.push_back([&w, &t] { setFlat(w, t, !t.flat); }); ui->tooltip(b, t.flat ? tr(L"Revenir au dossier (Ctrl+Maj+E)") : tr(L"Tous les fichiers des sous-dossiers, dans une seule liste (Ctrl+Maj+E)")); x.cutR(6); }
     // --- recherche
     gfx.fill(s, th.field, 6); gfx.stroke(s, sf ? th.accent : th.line, 6); Rect q = s; gfx.text(q.cutL(28), IC_SEARCH, F_ICON_S, sf ? th.accent : th.dim, A_CENTER);
     if (t.searching()) { Rect c = q.cutR(24); if (ui->button(uid(&t, 12), c.inset(2, 4), IC_CLOSE)) { t.query.set(L""); runSearch(t, true); } }
     if ((sf || t.searching()) && !t.path.empty()) {
-        const wchar_t* l = t.everywhere ? L"Partout" : L"Ici"; Rect c = q.cutR(gfx.width(l, F_SMALL) + 16).inset(1, 4);
+        const wchar_t* l = t.everywhere ? tr(L"Partout") : tr(L"Ici"); Rect c = q.cutR(gfx.width(l, F_SMALL) + 16).inset(1, 4);
         if (ui->hover(c) && ui->in.pressed[0]) { t.everywhere = !t.everywhere; t.flat = false; runSearch(t, true); ui->in.pressed[0] = false; }
-        gfx.fill(c, t.everywhere ? th.selDim : th.hover, 3); gfx.text(c, l, F_SMALL, t.everywhere ? th.accent : th.dim, A_CENTER); ui->tooltip(c, L"Portée : ce dossier et ses sous-dossiers, ou tous les disques");
+        gfx.fill(c, t.everywhere ? th.selDim : th.hover, 3); gfx.text(c, l, F_SMALL, t.everywhere ? th.accent : th.dim, A_CENTER); ui->tooltip(c, tr(L"Portée : ce dossier et ses sous-dossiers, ou tous les disques"));
     }
     if (sf && (ui->in.key == VK_DOWN || (ui->in.key == VK_RETURN && !ui->in.mods)) && rowCount(t)) { ui->focus = 0; ui->in.key = 0; setCursor(t, std::max(0, t.cursor), false); }
     if (t.path.empty()) t.everywhere = true;
-    int e = ui->edit(uid(&t, 5), q, t.query, t.path.empty() ? L"Rechercher partout" : t.flat ? L"Filtrer" : L"Rechercher", F_UI, false);
+    int e = ui->edit(uid(&t, 5), q, t.query, t.path.empty() ? tr(L"Rechercher partout") : t.flat ? tr(L"Filtrer") : tr(L"Rechercher"), F_UI, false);
     if (e & E_CHANGED) runSearch(t, true);
     if (e & E_ESC) { ui->focus = 0; if (t.searching()) { t.query.set(L""); runSearch(t, true); } }
     }
@@ -182,11 +182,13 @@ static void drawToolbar(Win& w, Panel& p, Tab& t, Rect r) {
     Rect a = x; u64 pid = uid(&t, 4);
     if (t.editPath) {
         if (ui->focus != pid && ui->lastFocus != pid) ui->focus = pid;
-        int k = ui->edit(pid, a, t.pathEdit, L"Chemin d'un dossier ou d'un fichier");
+        int k = ui->edit(pid, a, t.pathEdit, tr(L"Chemin d'un dossier ou d'un fichier"));
         if (k & E_ENTER) {
             wstring v = t.pathEdit.s; t.editPath = false; ui->focus = 0;
             w.deferred.push_back([&w, &t, v] { if (wstring u, pw; v.find(L"://") != wstring::npos && fromUrl(v, u, pw)) { navigate(t, v); return; } wchar_t b[4096]; wstring f = ExpandEnvironmentStringsW(v.c_str(), b, 4096) ? b : v; while (!f.empty() && (f.back() == L'"' || f.back() == L' ')) f.pop_back(); while (!f.empty() && (f[0] == L'"' || f[0] == L' ')) f.erase(0, 1);
-                DWORD at = GetFileAttributesW(f.c_str()); if (f.empty()) navigate(t, L""); else if (at == INVALID_FILE_ATTRIBUTES) toast(w, L"Introuvable : " + f, true);
+                DWORD at = GetFileAttributesW(f.c_str()); const bool dir = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY);
+                if (!dir && (extOf(f) == L"zip" || foldWide(f).find(L".zip\\") != wstring::npos)) { navigate(t, f); return; }  // dans l'archive ; une erreur s'affiche dans la liste
+                if (f.empty()) navigate(t, L""); else if (at == INVALID_FILE_ATTRIBUTES) toast(w, trf(L"Introuvable : {}", {f}), true);
                 else if (at & FILE_ATTRIBUTE_DIRECTORY) navigate(t, f); else { navigate(t, parentOf(f)); t.wantSelect = {leafOf(f)}; refresh(t); } });
         } else if (k & (E_ESC | E_BLUR)) t.editPath = false, ui->focus = ui->focus == pid ? 0 : ui->focus;
         return;
@@ -203,7 +205,7 @@ static void drawToolbar(Win& w, Panel& p, Tab& t, Rect r) {
     auto crumb = [&](int id, Rect b, const wstring& path, bool last) { bool h = ui->hover(b); if (h) gfx.fill(b.inset(0, 3), fade(th.hover, 1.6f), 5); ui->dropZone(b, path); if (ui->hover(b) && (ui->in.pressed[0] || ui->in.pressed[2])) used = true; if (ui->clicked(uid(&t, 30, id), b)) { if (last && t.flat) w.deferred.push_back([&w, &t] { setFlat(w, t, false); }); else if (last) { t.editPath = true; t.pathEdit.set(toUrl(t.path), true); ui->focus = pid; } else w.deferred.push_back([&t, path] { navigate(t, path); }); } if (ui->clicked(uid(&t, 30, id), b, 2)) goNewTab(w, path); };
     if (first) { Rect more = a.cutL(26); crumb(-1, more, seg[first - 1].path, false); gfx.text(more, IC_MORE, F_ICON, th.dim, A_CENTER); ui->tooltip(more, toUrl(seg[first - 1].path)); }  // dossiers parents masqués faute de place
     for (size_t i = first; i < seg.size(); i++) { if (i) gfx.text(a.cutL(14), IC_RIGHT, F_ICON_S, th.faint, A_CENTER); bool last = i + 1 == seg.size(); Rect b = a.cutL(std::min(wd[i], a.w)); crumb((int)i, b, seg[i].path, last); if (gfx.width(seg[i].name, F_UI) > b.w) ui->tooltip(b, seg[i].name); gfx.text(b.inset(std::max(0.f, std::min(5.f, (wd[i] - gfx.width(seg[i].name, F_UI)) / 2)), 0), seg[i].name, F_UI, last ? th.text : th.dim, A_CENTER); }
-    if (seg.empty()) gfx.text(a.inset(4, 0), hub ? L"Accueil" : L"Tous les disques", F_UI, th.text);
+    if (seg.empty()) gfx.text(a.inset(4, 0), hub ? tr(L"Accueil") : tr(L"Tous les disques"), F_UI, th.text);
     ui->unclip();
     if (!used && ui->clicked(uid(&t, 31), x)) { t.editPath = true; t.pathEdit.set(toUrl(t.path), true); ui->focus = pid; }
 }
@@ -302,7 +304,7 @@ static void rowBack(Rect bg, bool sel, bool hover, bool focused, bool cursor, bo
 // Chevron d'un dossier dépliable ; renvoie true si la souris est dessus (le clic ne doit pas toucher la ligne).
 static bool expander(Win& w, Tab& t, const Row& row, Rect b, bool hover) {
     if (t.res || !row.isDir || (!row.open && !hover)) return false; Rect c{b.x, b.y, 15, b.h}; bool h = ui->hover(c); gfx.text(c, row.open ? IC_DOWN : IC_RIGHT, F_ICON_S, h ? th.text : th.faint, A_CENTER);
-    if (ui->clicked(uid(&t, 1002, (int)row.key), c)) w.deferred.push_back([&w, &t, p = row.path] { toggleExpand(w, t, p); }); if (h) ui->tooltip(c, row.open ? L"Replier (Ctrl+E)" : L"Déplier (Ctrl+E)"); return h;
+    if (ui->clicked(uid(&t, 1002, (int)row.key), c)) w.deferred.push_back([&w, &t, p = row.path] { toggleExpand(w, t, p); }); if (h) ui->tooltip(c, row.open ? tr(L"Replier (Ctrl+E)") : tr(L"Déplier (Ctrl+E)")); return h;
 }
 // Défilement commun aux listes ; step = hauteur d'un cran de molette.
 static void scrollList(Tab& t, Rect body, float content, float step) {
@@ -322,7 +324,7 @@ static float nameNeed(Tab& t) {
 static void drawDetails(Win& w, Tab& t, Rect r) {
     bool res = t.res != nullptr, dt = r.w > 400, ty = r.w > 540, sz = r.w > 290; Rect head = r.cutT(26);
     struct Col { const wchar_t* name; Sort s; float w; float* store; Align a; }; vector<Col> cols; float fixed = 14;
-    if (dt) cols.push_back({L"Modifié", Sort::Date, app.colDate, &app.colDate, A_LEFT}); if (ty) cols.push_back({L"Type", Sort::Type, app.colType, &app.colType, A_LEFT}); if (sz) cols.push_back({L"Taille", Sort::Size, app.colSize, &app.colSize, A_RIGHT});
+    if (dt) cols.push_back({tr(L"Modifié"), Sort::Date, app.colDate, &app.colDate, A_LEFT}); if (ty) cols.push_back({tr(L"Type"), Sort::Type, app.colType, &app.colType, A_LEFT}); if (sz) cols.push_back({tr(L"Taille"), Sort::Size, app.colSize, &app.colSize, A_RIGHT});
     for (auto& c : cols) fixed += c.w; const float avail = std::max(80.f, r.w - fixed); float nameW = avail;
     // les colonnes suivent le nom au lieu d'être collées au bord : sur un grand écran, l'œil garde la ligne
     nameW = std::min(avail, res ? 820.f : app.colName > 0 ? app.colName : nameNeed(t));
@@ -346,12 +348,12 @@ static void drawDetails(Win& w, Tab& t, Rect r) {
         if (!splitter(uid(&t, 41, id), g, true)) return; if (ui->in.pressed[0]) grab = {cw, right}; float d = ui->in.mx - ui->pressX;
         if (id == 9 && ui->in.pressed[0] && ui->in.dbl) *store = 0, ui->active = 0; else if (std::abs(d) > 2) *store = std::clamp(grab.w + (grab.right ? d : -d), id == 9 ? 120.f : 56.f, hi); };
     for (size_t i = 0; i < cols.size() + roomy; i++) gfx.fill({grips[i].x, head.y + 6, 1, head.h - 12}, th.line);
-    if (roomy && !res && !cols.empty()) { grip(9, grips[0], &app.colName, nameW, true, 1600); ui->tooltip({grips[0].x - 3, head.y, 7, head.h}, L"Double-clic : ajuster au contenu"); }
+    if (roomy && !res && !cols.empty()) { grip(9, grips[0], &app.colName, nameW, true, 1600); ui->tooltip({grips[0].x - 3, head.y, 7, head.h}, tr(L"Double-clic : ajuster au contenu")); }
     for (size_t i = 0; i < cols.size(); i++) grip((int)i, grips[i + roomy], cols[i].store, cols[i].w, roomy, 260);
-    header(L"Nom", Sort::Name, nm, A_LEFT);
+    header(tr(L"Nom"), Sort::Name, nm, A_LEFT);
     for (auto& c : cols) {
         Rect x = hx.cutL(c.w); if (c.s == Sort::Type) {  // entonnoir : filtre par type
-            Rect b = x.cutR(26); bool h = ui->hover(b.inset(2, 0)), on = !t.kinds.empty() || (w.overlay == Overlay::Kinds && w.zoomTab == &t); if (h) gfx.fill(b.inset(1), th.hover, 5); gfx.text(b, IC_FILTER, F_ICON_S, on ? th.accent : h ? th.text : th.faint, A_CENTER); ui->tooltip(b, L"Filtrer par type (Ctrl+K)");
+            Rect b = x.cutR(26); bool h = ui->hover(b.inset(2, 0)), on = !t.kinds.empty() || (w.overlay == Overlay::Kinds && w.zoomTab == &t); if (h) gfx.fill(b.inset(1), th.hover, 5); gfx.text(b, IC_FILTER, F_ICON_S, on ? th.accent : h ? th.text : th.faint, A_CENTER); ui->tooltip(b, tr(L"Filtrer par type (Ctrl+K)"));
             if (ui->clicked(uid(&t, 42), b.inset(2, 0))) { float mx = x.x, my = head.b() + 2; w.deferred.push_back([&w, &t, mx, my] { openKinds(w, t, mx, my); }); }
         }
         header(c.name, c.s, x, c.a);
@@ -367,7 +369,7 @@ static void drawDetails(Win& w, Tab& t, Rect r) {
         if (!ren && !ex) rowInput(w, t, i, b, row, tr);
         if (ren) renameBox(w, t, {nr.x - 6, nr.y + 1, std::min(nr.w + 6, std::max(180.f, gfx.width(t.rename.s, F_UI) + 40)), nr.h - 2}); else drawName(t, row, nr, tc, &dc);
         if (dt) { Rect c = x.cutL(app.colDate); gfx.text(c.inset(8, 0), cfg.nearDates ? fmtWhen(row.mtime) : fmtDate(row.mtime), F_SMALL, dc); if (cfg.nearDates) ui->tooltip(c, fmtDate(row.mtime)); }
-        if (ty) { static const wstring dir = L"Dossier"; gfx.text(x.cutL(app.colType).inset(8, 0), row.isDir ? dir : typeName(row.ext), F_SMALL, dc); }
+        if (ty) { static const wstring dir = ::tr(L"Dossier"); gfx.text(x.cutL(app.colType).inset(8, 0), row.isDir ? dir : typeName(row.ext), F_SMALL, dc); }
         if (sz && row.sized && !isLink(row)) gfx.text(x.cutL(app.colSize).inset(8, 0), fmtSize(row.size), F_SMALL, dc, A_RIGHT);
     }
     backgroundInput(w, t, body, [&](int i) { return Rect{body.x, body.y + i * ROW, body.w, ROW}; });
@@ -414,33 +416,33 @@ static void drawHome(Win& w, Tab& t, Rect r) {
     ui->clip(r); if (ui->hover(r)) t.target -= ui->in.wheel * 90; float y = r.y + (r.h > 520 ? 22 : 10) - t.scroll, y0 = y; int id = 0;
     // --- recherche : le même champ que celui de la barre d'outils, qui prend le relais dès la première lettre
     { Rect s{L, y, WD, 42}; u64 q = uid(&t, 5); bool on = ui->focus == q, h = ui->hover(s); gfx.fill(s, th.field, 8); gfx.stroke(s, on ? th.accent : h ? th.faint : th.line, 8, on ? 1.5f : 1); Rect x = s; gfx.text(x.cutL(42), IC_SEARCH, F_ICON, on ? th.accent : th.dim, A_CENTER);
-      if (!on && x.w > 360) x.cutR(ui->keycaps(x.inset(12, 0), L"Ctrl+F") + 20); int e = ui->edit(q, x, t.query, app.indexTotal ? L"Rechercher parmi " + fmtCount(app.indexTotal) + L" fichiers et dossiers" : wstring(L"Rechercher partout"), F_UI, false);
+      if (!on && x.w > 360) x.cutR(ui->keycaps(x.inset(12, 0), L"Ctrl+F") + 20); int e = ui->edit(q, x, t.query, app.indexTotal ? trf(L"Rechercher parmi {} fichiers et dossiers", {fmtCount(app.indexTotal)}) : wstring(tr(L"Rechercher partout")), F_UI, false);
       if (e & E_ESC) ui->focus = 0; if (e & E_CHANGED) { t.everywhere = true; runSearch(t, true); } y += 42 + 24; }
     auto title = [&](float x, float& at, const wchar_t* n) { gfx.text({x, at, 300, 24}, n, F_BOLD, th.text); at += 30; };
     auto act = [&](Rect b, const wstring& p, bool dir, int kind) {  // kind : 0 repère, 1 dossier récent, 2 fichier récent, 3 fichier modifié, 4 signet
         int n = id++; if (dir) ui->dropZone(b, p);
         if (ui->clicked(uid(&t, 60, n), b)) w.deferred.push_back([&w, &t, p, dir] { if (dir) navigate(t, p); else openFile(w, p); }); if (dir && ui->clicked(uid(&t, 60, n), b, 2)) goNewTab(w, p);
         if (kind >= 0 && ui->clicked(uid(&t, 62, n), b, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, &t, p, dir, kind, mx, my] {
-            Win* W = &w; Tab* T = &t; vector<MenuItem> m; m.push_back({L"", L"Ouvrir", L"", [=] { if (dir) navigate(*T, p); else openFile(*W, p); }}); if (dir) m.push_back({IC_ADD, L"Ouvrir dans un nouvel onglet", L"Clic milieu", [=] { openTab(*W, *W->focus, p); }});
-            if (p.size() > 3) m.push_back({IC_FOLDER, L"Afficher dans son dossier", L"", [=] { navigate(*T, parentOf(p)); T->wantSelect = {leafOf(p)}; refresh(*T); }});
-            if (dir && p.size() > 3 && kind != 4) { bool mark = isBookmark(p); m.push_back({mark ? IC_STARF : IC_STAR, mark ? L"Retirer des signets" : L"Ajouter aux signets", L"", [=] { toggleBookmark(p); }}); }
-            if (kind && kind != 3) { m.push_back({.sep = true}); m.push_back({IC_CLOSE, kind == 4 ? L"Retirer des signets" : L"Retirer des récents", L"", [=] { if (kind == 4) toggleBookmark(p); else std::erase_if(dir ? app.recents : app.recentFiles, [&](auto& r) { return same(r, p); }); }}); } openMenu(w, std::move(m), mx, my); }); } };
+            Win* W = &w; Tab* T = &t; vector<MenuItem> m; m.push_back({L"", tr(L"Ouvrir"), L"", [=] { if (dir) navigate(*T, p); else openFile(*W, p); }}); if (dir) m.push_back({IC_ADD, tr(L"Ouvrir dans un nouvel onglet"), L"Clic milieu", [=] { openTab(*W, *W->focus, p); }});
+            if (p.size() > 3) m.push_back({IC_FOLDER, tr(L"Afficher dans son dossier"), L"", [=] { navigate(*T, parentOf(p)); T->wantSelect = {leafOf(p)}; refresh(*T); }});
+            if (dir && p.size() > 3 && kind != 4) { bool mark = isBookmark(p); m.push_back({mark ? IC_STARF : IC_STAR, mark ? tr(L"Retirer des signets") : tr(L"Ajouter aux signets"), L"", [=] { toggleBookmark(p); }}); }
+            if (kind && kind != 3) { m.push_back({.sep = true}); m.push_back({IC_CLOSE, kind == 4 ? tr(L"Retirer des signets") : tr(L"Retirer des récents"), L"", [=] { if (kind == 4) toggleBookmark(p); else std::erase_if(dir ? app.recents : app.recentFiles, [&](auto& r) { return same(r, p); }); }}); } openMenu(w, std::move(m), mx, my); }); } };
     auto grid = [&](size_t n, float min, float h, auto draw) { int c = std::max(1, (int)((WD + GAP) / (min + GAP))); c = std::max(1, std::min(c, (int)std::max<size_t>(n, 4))); float cw = (WD + GAP) / c; for (size_t i = 0; i < n; i++) { Rect b{L + (i % c) * cw, y + (i / c) * (h + GAP), cw - GAP, h}; if (b.b() > r.y && b.y < r.b()) { bool o = ui->hover(b); gfx.fill(b, o ? fade(th.hover, 1.9f) : fade(th.hover, .8f), 8); draw(i, b); } else id++; } y += std::ceil((float)n / c) * (h + GAP) + 18; };
     // --- accès rapide : signets, puis dossiers personnels
     vector<std::pair<Place, int>> quick; for (auto& b : app.bookmarks) quick.push_back({{showLeaf(b), b}, 4}); for (auto& p : app.places) if (!isProfile(p) && !isBookmark(p.path)) quick.push_back({p, 0});
-    title(L, y, L"Accès rapide"); const float QH = WD < 364 ? 40.f : 54.f; grid(quick.size(), 178, QH, [&](size_t i, Rect b) {
+    title(L, y, tr(L"Accès rapide")); const float QH = WD < 364 ? 40.f : 54.f; grid(quick.size(), 178, QH, [&](size_t i, Rect b) {
         auto& [p, kind] = quick[i]; Rect x = b.inset(12, 0); Rect ic = x.cutL(40); drawIcon(p.path, L"", true, {ic.x, ic.y + (QH - 30) / 2, 30, 30}); auto z = hub.sizes.find(p.path); wstring sub = z != hub.sizes.end() ? z->second : L"";
         if (sub.empty() || QH < 50) gfx.text(x, p.name, F_UI, th.text); else gfx.text({x.x, b.y + 9, x.w, 19}, p.name, F_UI, th.text), gfx.text({x.x, b.y + 27, x.w, 17}, sub, F_SMALL, th.faint); ui->tooltip(b, toUrl(p.path)); act(b, p.path, true, kind); });
-    if (!sites.empty()) { title(L, y, L"Serveurs"); grid(sites.size(), 178, 54, [&](size_t i, Rect b) {
+    if (!sites.empty()) { title(L, y, tr(L"Serveurs")); grid(sites.size(), 178, 54, [&](size_t i, Rect b) {
         auto& s = sites[i]; wstring p = sitePath(s); Rect x = b.inset(12, 0); Rect ic = x.cutL(40); drawIcon(rootOf(s.at), L"", true, {ic.x, ic.y + 12, 30, 30}); gfx.text({x.x, b.y + 9, x.w, 19}, showLeaf(rootOf(s.at)), F_UI, th.text); gfx.text({x.x, b.y + 27, x.w, 17}, s.at.proto == Proto::Sftp ? L"SFTP" : s.at.proto == Proto::Ftps ? L"FTPS" : L"FTP", F_SMALL, th.faint);
         ui->tooltip(b, toUrl(rootOf(s.at))); if (ui->clicked(uid(&t, 63, (int)i), b, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, i, mx, my] { serverMenu(w, (int)i, mx, my); }); } act(b, p, true, -1); }); }
-    title(L, y, L"Disques"); grid(app.drives.size(), 216, 70, [&](size_t i, Rect b) {
+    title(L, y, tr(L"Disques")); grid(app.drives.size(), 216, 70, [&](size_t i, Rect b) {
         auto& d = app.drives[i]; Rect x = b.inset(12, 0); Rect ic = x.cutL(40); drawIcon(d.path, L"", true, {ic.x, ic.y + 20, 30, 30}); gfx.text({x.x, b.y + 9, x.w, 19}, d.label, F_UI, th.text); double used = d.total ? 1 - (double)d.free / d.total : 0; bool low = d.total && used > .9;
-        if (d.total) { Rect g{x.x, b.y + 33, x.w, 5}; gfx.fill(g, mix(th.panel, th.text, .14f), 2.5f); gfx.fill({g.x, g.y, std::max(5.f, g.w * (float)used), g.h}, low ? th.danger : th.accent, 2.5f); gfx.text({x.x, b.y + 43, x.w, 17}, fmtSize(d.free) + L" libres sur " + fmtSize(d.total), F_SMALL, low ? th.danger : th.faint); }
+        if (d.total) { Rect g{x.x, b.y + 33, x.w, 5}; gfx.fill(g, mix(th.panel, th.text, .14f), 2.5f); gfx.fill({g.x, g.y, std::max(5.f, g.w * (float)used), g.h}, low ? th.danger : th.accent, 2.5f); gfx.text({x.x, b.y + 43, x.w, 17}, trf(L"{} libres sur {}", {fmtSize(d.free), fmtSize(d.total)}), F_SMALL, low ? th.danger : th.faint); }
         else gfx.text({x.x, b.y + 30, x.w, 17}, d.full, F_SMALL, th.faint); ui->tooltip(b, d.full.empty() ? d.path : d.full); act(b, d.path, true, 0); });
     // --- reprendre : trois listes, chacune dans la colonne la moins remplie
     struct Line { wstring path; u32 at = 0; }; struct Block { const wchar_t* name; vector<Line> v; int kind; }; vector<Block> bl; const size_t MAXL = 8;
-    { Block m{L"Modifiés récemment", {}, 3}, f{L"Ouverts récemment", {}, 2}, d{L"Dossiers récents", {}, 1}; for (auto& x : hub.fresh) if (m.v.size() < MAXL) m.v.push_back({x.path, x.mtime}); for (auto& p : app.recentFiles) if (f.v.size() < MAXL) f.v.push_back({p});
+    { Block m{tr(L"Modifiés récemment"), {}, 3}, f{tr(L"Ouverts récemment"), {}, 2}, d{tr(L"Dossiers récents"), {}, 1}; for (auto& x : hub.fresh) if (m.v.size() < MAXL) m.v.push_back({x.path, x.mtime}); for (auto& p : app.recentFiles) if (f.v.size() < MAXL) f.v.push_back({p});
       for (auto& p : app.recents) if (d.v.size() < MAXL && p.size() > 3 && std::none_of(quick.begin(), quick.end(), [&](auto& q) { return same(q.first.path, p); })) d.v.push_back({p}); for (auto* b : {&m, &f, &d}) if (!b->v.empty()) bl.push_back(std::move(*b)); }
     int nc = std::clamp((int)((WD + 24) / 320), 1, std::max(1, (int)bl.size())); float cw = (WD + 24) / nc; vector<float> at(nc, y); const float LH = 42;  // deux lignes : nom, puis dossier et date
     for (auto& b : bl) {
@@ -471,31 +473,31 @@ static void drawPanel(Win& w, Panel& p, Rect r, float W) {
     else if (n) { if (t.view == View::Grid) drawGrid(w, t, r); else if (t.view == View::Details) drawDetails(w, t, r); else drawList(w, t, r, t.view == View::Columns); }
     else {
         t.viewH = 0; if (!t.list.offline && t.list.errText.empty()) backgroundInput(w, t, r, [](int) { return Rect{}; });
-        if (!t.kinds.empty() && (t.res || t.loaded)) msg(IC_FILTER, L"Aucun élément de ce type", L"Échap pour retirer le filtre");
-        else if (t.flat && !t.searching()) { if (t.res) msg(IC_FOLDER, L"Aucun fichier dans ce dossier ni dans ses sous-dossiers", L""); else ui->anim = true; }
-        else if (t.searching()) { if (scan) msg(IC_REFRESH, L"Premier scan du disque en cours", fmtCount(app.engine.scanned()) + L" éléments trouvés, la recherche sera prête dans quelques secondes"); else if (t.res || (!t.everywhere && t.loaded)) msg(IC_SEARCH, L"Aucun résultat", t.flat ? L"Échap pour revoir tous les fichiers" : t.everywhere || t.path.empty() ? L"Essayez ext:pdf, taille:>10mo ou date:semaine" : L"Cliquez sur « Ici » pour étendre la recherche à tous les disques"); }
-        else if (!t.loaded) { if (nowMs() - t.jobAt > 200) msg(IC_REFRESH, isRemote(t.path) && !online(t.path) ? L"Connexion à " + showLeaf(remoteRoot(t.path)) + L"..." : wstring(L"Chargement..."), L""); else ui->anim = true; }
+        if (!t.kinds.empty() && (t.res || t.loaded)) msg(IC_FILTER, tr(L"Aucun élément de ce type"), tr(L"Échap pour retirer le filtre"));
+        else if (t.flat && !t.searching()) { if (t.res) msg(IC_FOLDER, tr(L"Aucun fichier dans ce dossier ni dans ses sous-dossiers"), L""); else ui->anim = true; }
+        else if (t.searching()) { if (scan) msg(IC_REFRESH, tr(L"Premier scan du disque en cours"), trf(L"{} éléments trouvés, la recherche sera prête dans quelques secondes", {fmtCount(app.engine.scanned())})); else if (t.res || (!t.everywhere && t.loaded)) msg(IC_SEARCH, tr(L"Aucun résultat"), t.flat ? tr(L"Échap pour revoir tous les fichiers") : t.everywhere || t.path.empty() ? tr(L"Essayez ext:pdf, taille:>10mo ou date:semaine") : tr(L"Cliquez sur « Ici » pour étendre la recherche à tous les disques")); }
+        else if (!t.loaded) { if (nowMs() - t.jobAt > 200) msg(IC_REFRESH, isRemote(t.path) && !isZip(t.path) && !online(t.path) ? trf(L"Connexion à {}...", {showLeaf(remoteRoot(t.path))}) : wstring(tr(L"Chargement...")), L""); else ui->anim = true; }
         else if (t.list.offline || !t.list.errText.empty()) {  // serveur : pas encore connecté, ou connexion perdue
-            const bool fresh = t.list.errText.empty(); wstring e = t.list.errText; if (!e.empty()) e[0] = (wchar_t)towupper(e[0]); msg(fresh ? IC_GLOBE : IC_INFO, fresh ? L"Non connecté à " + showLeaf(remoteRoot(t.path)) : t.list.offline ? L"Pas de connexion à " + showLeaf(remoteRoot(t.path)) : wstring(L"Impossible d'ouvrir ce dossier"), L"");
+            const bool fresh = t.list.errText.empty(); wstring e = t.list.errText; if (!e.empty()) e[0] = (wchar_t)towupper(e[0]); msg(fresh ? IC_GLOBE : IC_INFO, fresh ? trf(L"Non connecté à {}", {showLeaf(remoteRoot(t.path))}) : t.list.offline ? trf(L"Pas de connexion à {}", {showLeaf(remoteRoot(t.path))}) : wstring(tr(L"Impossible d'ouvrir ce dossier")), L"");
             float tw = std::min(r.w - 40, 520.f), eh = e.empty() ? 0 : gfx.paragraph({0, 0, tw, 0}, e, F_SMALL, th.faint, false), ey = r.y + r.h * .36f + 66; if (eh) { float lw = std::min(tw, gfx.width(e, F_SMALL) + 2); gfx.paragraph({r.x + (r.w - lw) / 2, ey, lw, eh}, e, F_SMALL, th.faint); }
-            const wchar_t* l = fresh ? L"Se connecter" : L"Réessayer"; float bw = gfx.width(l, F_UI) + 32; if (ui->button(uid(&t, 74), {r.x + (r.w - bw) / 2, ey + eh + 12, bw, 30}, nullptr, l, false, true, fresh)) w.deferred.push_back([&t] { refresh(t); }); }
-        else if (t.list.err) msg(IC_INFO, L"Impossible d'ouvrir ce dossier", lastErrorText(t.list.err));
-        else msg(IC_FOLDER, L"Dossier vide", L"");
+            const wchar_t* l = fresh ? tr(L"Se connecter") : tr(L"Réessayer"); float bw = gfx.width(l, F_UI) + 32; if (ui->button(uid(&t, 74), {r.x + (r.w - bw) / 2, ey + eh + 12, bw, 30}, nullptr, l, false, true, fresh)) w.deferred.push_back([&t] { refresh(t); }); }
+        else if (t.list.err) msg(IC_INFO, tr(L"Impossible d'ouvrir ce dossier"), lastErrorText(t.list.err));
+        else msg(IC_FOLDER, tr(L"Dossier vide"), L"");
     }
     if (w.focus != &p && cfg.inactive < 100) gfx.fill(body, fade(th.panel, 1 - cfg.inactive / 100.f));  // panneau inactif atténué
     // --- pied
     Rect f = foot.inset(12, 0); if (!home) gfx.fill({foot.x + 1, foot.y, foot.w - 2, 1}, fade(th.line, .8f));
     if (!home) {
         const wchar_t* vn = viewName(t); Rect zc = f.cutR(gfx.width(vn, F_SMALL) + 18).inset(0, 3); bool zo = w.overlay == Overlay::Zoom && w.zoomTab == &t, zh = ui->hover(zc); if (zo || zh) gfx.fill(zc, fade(th.hover, 2), 4); gfx.text(zc, vn, F_SMALL, zo || zh ? th.text : th.dim, A_CENTER);
-        if (ui->clicked(uid(&t, 72), zc)) { float mx = zc.r(), my = foot.y; w.deferred.push_back([&w, &t, mx, my] { w.overlay = Overlay::Zoom; w.zoomTab = &t; w.menuX = mx; w.menuY = my; }); } ui->tooltip(zc, L"Vue et taille (Ctrl+molette)"); f.cutR(8);
+        if (ui->clicked(uid(&t, 72), zc)) { float mx = zc.r(), my = foot.y; w.deferred.push_back([&w, &t, mx, my] { w.overlay = Overlay::Zoom; w.zoomTab = &t; w.menuX = mx; w.menuY = my; }); } ui->tooltip(zc, tr(L"Vue et taille (Ctrl+molette)")); f.cutR(8);
         if (t.selBytesVer != t.selVersion) { t.selBytesVer = t.selVersion; t.selBytes = 0; if (t.sel.size() < 50000) { size_t k = 0; for (int i = 0; i < n && k < t.sel.size(); i++) if (t.sel.count(rowKey(t, i))) t.selBytes += rowAt(t, i).size, k++; } }
         u64 nd = 0; if (!t.res && n < 200000) for (u32 k : t.order) nd += t.list.items[k].dir;
-        wstring s = t.res ? plural(n, t.flat ? L"fichier" : L"résultat", t.flat ? L"fichiers" : L"résultats") + ((u32)n < t.res->total ? L" sur " + fmtCount(t.res->total) : L"") : !n ? L"Vide" : (nd ? plural(nd, L"dossier", L"dossiers") : L"") + (nd && (u64)n > nd ? L", " : L"") + ((u64)n > nd ? plural(n - nd, L"fichier", L"fichiers") : L""); if (!t.sel.empty()) s += L"   ·   " + plural(t.sel.size(), L"sélectionné", L"sélectionnés") + (t.selBytes ? L" (" + fmtSize(t.selBytes) + L")" : L"");
+        wstring s = t.res ? plural(n, t.flat ? L"fichier" : L"résultat", t.flat ? L"fichiers" : L"résultats") + ((u32)n < t.res->total ? tr(L" sur ") + fmtCount(t.res->total) : L"") : !n ? tr(L"Vide") : (nd ? plural(nd, L"dossier", L"dossiers") : L"") + (nd && (u64)n > nd ? L", " : L"") + ((u64)n > nd ? plural(n - nd, L"fichier", L"fichiers") : L""); if (!t.sel.empty()) s += L"   ·   " + plural(t.sel.size(), L"sélectionné", L"sélectionnés") + (t.selBytes ? L" (" + fmtSize(t.selBytes) + L")" : L"");
         if (t.res) { wchar_t b[64]; swprintf_s(b, L"%.1f ms", t.res->ms); gfx.text(f.cutR(70), b, F_SMALL, th.faint, A_RIGHT); }
         if (!t.kinds.empty()) {  // rappel du filtre, qui se retire d'un clic
             vector<wstring> v(t.kinds.begin(), t.kinds.end()); std::sort(v.begin(), v.end()); wstring l = v[0]; if (v.size() > 1) l += L", " + v[1]; if (v.size() > 2) l += L" +" + std::to_wstring(v.size() - 2);
             float sw = std::min(gfx.width(s, F_SMALL) + 12, f.w * .6f); Rect a = f.cutL(sw); gfx.text(a, s, F_SMALL, th.dim); Rect c = f.cutL(std::min(f.w, gfx.width(l, F_SMALL) + 46)).inset(0, 3); bool h = ui->hover(c); gfx.fill(c, h ? fade(th.hover, 2) : th.hover, 4);
-            gfx.text(c.cutL(22), IC_FILTER, F_ICON_S, th.accent, A_CENTER); gfx.text(c.cutR(20), IC_CLOSE, F_ICON_S, h ? th.text : th.faint, A_CENTER); gfx.text(c, l, F_SMALL, th.text); if (ui->clicked(uid(&t, 73), c)) w.deferred.push_back([&t] { t.kinds.clear(); kindsChanged(t); }); ui->tooltip(c, L"Retirer le filtre par type");
+            gfx.text(c.cutL(22), IC_FILTER, F_ICON_S, th.accent, A_CENTER); gfx.text(c.cutR(20), IC_CLOSE, F_ICON_S, h ? th.text : th.faint, A_CENTER); gfx.text(c, l, F_SMALL, th.text); if (ui->clicked(uid(&t, 73), c)) w.deferred.push_back([&t] { t.kinds.clear(); kindsChanged(t); }); ui->tooltip(c, tr(L"Retirer le filtre par type"));
         } else gfx.text(f, s, F_SMALL, th.dim);
     }
     // --- zones de dépôt d'un onglet glissé
@@ -516,10 +518,10 @@ static void drawNode(Win& w, Node& n, Rect r, float W) {
 
 // ================================================================ inspecteur
 static void drawInspector(Win& w, Rect r, bool bottom) {
-    if (!bottom) { Rect top = r.cutT(TOP); ui->caption.push_back({top.x, 0, top.w - CAPW + EDGE, top.h}); gfx.text(top.inset(8, 0), L"Inspecteur", F_BOLD, th.dim); }
+    if (!bottom) { Rect top = r.cutT(TOP); ui->caption.push_back({top.x, 0, top.w - CAPW + EDGE, top.h}); gfx.text(top.inset(8, 0), tr(L"Inspecteur"), F_BOLD, th.dim); }
     gfx.fill(r, th.side, CARD); gfx.stroke(r, th.line, CARD); r = r.inset(0, 8);
     Tab& t = w.tab(); int n = rowCount(t); Row row; bool ok = t.cursor >= 0 && t.cursor < n && !t.sel.empty(); if (ok) row = rowAt(t, t.cursor); if (ok && !t.sel.count(row.key)) ok = false;
-    if (!ok) { gfx.text({r.x, r.y + r.h * .4f, r.w, 24}, L"Sélectionnez un fichier", F_SMALL, th.faint, A_CENTER); return; }
+    if (!ok) { gfx.text({r.x, r.y + r.h * .4f, r.w, 24}, tr(L"Sélectionnez un fichier"), F_SMALL, th.faint, A_CENTER); return; }
     wstring key = row.path + L"|" + std::to_wstring(row.mtime); if (w.previewKey != key) { w.previewKey = key; w.prevScroll = w.prevTarget = 0; w.preview = previewAsync(row.path, row.isDir); }
     r = r.inset(12, 4); Rect info = bottom ? r.cutR(std::min(320.f, r.w * .42f)) : r.cutB(128); if (bottom) info.cutL(14); auto& pv = *w.preview; bool done = pv.done; bool lines = done && pv.text && row.ext != L"svg";
     if (lines || (done && row.isDir)) {
@@ -527,14 +529,14 @@ static void drawInspector(Win& w, Rect r, bool bottom) {
         for (int i = std::max(0, (int)(w.prevScroll / lh)), z = std::min(c, i + (int)(b.h / lh) + 2); i < z; i++) {
             Rect l{b.x, b.y + i * lh - w.prevScroll, b.w - 6, lh}; if (lines) { gfx.text({l.x, l.y, 100000, l.h}, pv.lines[i], F_MONO, th.text); continue; }
             auto& it = pv.items[i]; Rect ic = l.cutL(22); drawIcon(joinPath(row.path, it.name), it.ext, it.dir, {ic.x, ic.y + 3, 16, 16}); gfx.text(l, cfg.showExt || it.dir ? it.name : withoutExt(it.name), F_SMALL, th.text); }
-        if (!c) gfx.text(b, lines ? L"Fichier vide" : L"Dossier vide", F_SMALL, th.faint, A_CENTER);
+        if (!c) gfx.text(b, lines ? tr(L"Fichier vide") : tr(L"Dossier vide"), F_SMALL, th.faint, A_CENTER);
         ui->unclip(); ui->scrollbar(uid(&w, 60), {r.r() - 9, r.y + 2, 8, r.h - 4}, c * lh, b.h, w.prevTarget, w.prevScroll); w.prevScroll = ui->smooth(w.prevScroll, w.prevTarget);
     } else if (!row.isDir) { if (auto* im = thumbFor(row.path, row.mtime, 768)) gfx.image(*im, r.inset(4)); else if (!done) {} else drawIcon(row.path, row.ext, false, {r.x + r.w / 2 - 32, r.y + r.h / 2 - 32, 64, 64}); }
     info.cutT(8); gfx.text(info.cutT(24), row.alias.empty() ? row.name : row.alias, F_BOLD, th.text); { Rect l = info.cutT(20); gfx.text(l, shortPath(row.dir, true), F_SMALL, th.faint); ui->tooltip(l, toUrl(row.dir)); }
     auto kv = [&](const wchar_t* k, const wstring& v) { if (v.empty()) return; Rect l = info.cutT(20); gfx.text(l.cutL(72), k, F_SMALL, th.faint); gfx.text(l, v, F_SMALL, th.text); };
-    if (t.sel.size() > 1) kv(L"Sélection", plural(t.sel.size(), L"élément", L"éléments") + L", " + fmtSize(t.selBytes));
-    if (row.mode) kv(L"Droits", modeText(row.mode) + (row.link ? L" (lien)" : L""));
-    if (row.sized) kv(L"Taille", fmtSize(row.size) + (row.isDir ? L"" : L" (" + fmtCount(row.size) + L" o)")); if (row.isDir && row.sized) kv(L"Contient", plural(row.files, L"fichier", L"fichiers")); kv(L"Modifié", fmtDate(row.mtime));
+    if (t.sel.size() > 1) kv(tr(L"Sélection"), plural(t.sel.size(), L"élément", L"éléments") + L", " + fmtSize(t.selBytes));
+    if (row.mode) kv(tr(L"Droits"), modeText(row.mode) + (row.link ? tr(L" (lien)") : L""));
+    if (row.sized) kv(tr(L"Taille"), fmtSize(row.size) + (row.isDir ? L"" : L" (" + fmtCount(row.size) + (english() ? L" B)" : L" o)"))); if (row.isDir && row.sized) kv(tr(L"Contient"), plural(row.files, L"fichier", L"fichiers")); kv(tr(L"Modifié"), fmtDate(row.mtime));
 }
 
 // ================================================================ superpositions
@@ -554,9 +556,9 @@ static void drawPaletteBox(Win& w, float W, float H) {
     int pick = -1; bool alt = false; if (in.key == VK_RETURN) { alt = in.mods & M_CTRL; if (n || (alt && path)) pick = w.palSel; in.key = 0; }
     // --- saisie
     Rect q = b.cutT(46).inset(10, 8); if (ui->button(uid(&w, 103), q.cutR(30), IC_CLOSE)) { closeOverlay(w); return; } q.cutR(8); gfx.fill({q.r() + 3, q.y + 6, 1, q.h - 12}, th.line); int act = 0;
-    if (!cmd) { Rect u = q.cutR(30), fw = q.cutR(30), bk = q.cutR(30); if (ui->button(uid(&w, 106), u, IC_UP, {}, false, !w.pal.s.empty())) act = 3; if (ui->button(uid(&w, 105), fw, IC_FWD, {}, false, !w.palFwd.empty())) act = 2; if (ui->button(uid(&w, 104), bk, IC_BACK, {}, false, !w.palBack.empty())) act = 1; ui->tooltip(u, L"Dossier parent (Alt+Haut)"); ui->tooltip(fw, L"Suivant (Alt+Droite)"); ui->tooltip(bk, L"Précédent (Alt+Gauche)"); }
+    if (!cmd) { Rect u = q.cutR(30), fw = q.cutR(30), bk = q.cutR(30); if (ui->button(uid(&w, 106), u, IC_UP, {}, false, !w.pal.s.empty())) act = 3; if (ui->button(uid(&w, 105), fw, IC_FWD, {}, false, !w.palFwd.empty())) act = 2; if (ui->button(uid(&w, 104), bk, IC_BACK, {}, false, !w.palBack.empty())) act = 1; ui->tooltip(u, tr(L"Dossier parent (Alt+Haut)")); ui->tooltip(fw, tr(L"Suivant (Alt+Droite)")); ui->tooltip(bk, tr(L"Précédent (Alt+Gauche)")); }
     Rect ic = q.cutL(28); if (path) drawIcon(w.palDir, L"", true, {ic.x + 4, ic.y + (ic.h - 18) / 2, 18, 18}); else gfx.text(ic, cmd ? IC_CMD : IC_SEARCH, F_ICON, th.accent, A_CENTER);
-    ui->focus = uid(&w, 101); int e = ui->edit(uid(&w, 101), q, w.pal, L"Ouvrir ou développer un dossier, chercher un fichier, > pour une commande", F_UI, false); ui->focus = uid(&w, 101);
+    ui->focus = uid(&w, 101); int e = ui->edit(uid(&w, 101), q, w.pal, tr(L"Ouvrir ou développer un dossier, chercher un fichier, > pour une commande"), F_UI, false); ui->focus = uid(&w, 101);
     if (act) { if (act == 3) palUp(w); else palStep(w, act == 1 ? -1 : 1); return; } if (e & E_CHANGED) { fillPalette(w); w.palScroll = 0; return; } if (e & E_ESC) { closeOverlay(w); return; }
     // --- éléments
     gfx.fill({b.x, b.y, b.w, 1}, th.line); Rect foot = b.cutB(34); if (n) gfx.fill({foot.x, foot.y, foot.w, 1}, th.line); Rect l = b.inset(5); ui->clip(l); if (ui->hover(l)) w.palTarget -= in.wheel * rh * 3; bool moved = in.mx != lx || in.my != ly; lx = in.mx; ly = in.my;
@@ -572,11 +574,11 @@ static void drawPaletteBox(Win& w, float W, float H) {
     }
     ui->unclip(); if (n) { ui->scrollbar(uid(&w, 102), {b.r() - 11, l.y, 8, l.h}, n * rh, l.h, w.palTarget, w.palScroll); w.palScroll = ui->smooth(w.palScroll, w.palTarget); } if (w.palWait) ui->anim = true;
     if (tog >= 0) { expand(tog); return; }
-    if (!n) gfx.text(foot, w.palWait ? L"Lecture du dossier..." : path ? w.palJob->l.err ? L"Dossier introuvable" : L"Aucun élément" : L"Aucun résultat", F_SMALL, th.faint, A_CENTER);
+    if (!n) gfx.text(foot, w.palWait ? tr(L"Lecture du dossier...") : path ? w.palJob->l.err ? tr(L"Dossier introuvable") : tr(L"Aucun élément") : tr(L"Aucun résultat"), F_SMALL, th.faint, A_CENTER);
     else if (cmd) keyHints(foot, {{L"↑|↓", L"naviguer"}, {L"Entrée", L"exécuter"}, {L"Échap", L"fermer"}});
     else if (path) keyHints(foot, {{L"↑|↓", L"naviguer"}, {L"Entrée", L"ouvrir"}, {L"Tab", L"développer"}, {L"Ctrl+Entrée", L"ouvrir ce dossier"}, {L"Échap", L"fermer"}});
     else keyHints(foot, {{L"↑|↓", L"naviguer"}, {L"Entrée", L"ouvrir"}, {L"Tab", L"développer"}, {L"Ctrl+Entrée", L"voir dans son dossier"}, {L"Échap", L"fermer"}});
-    if (pick < 0) return; if (alt && path) { wstring d = w.palDir; if (w.palJob->done() && w.palJob->l.err) { toast(w, L"Introuvable : " + d, true); return; } closeOverlay(w); w.deferred.push_back([&w, d] { navigate(w.tab(), d); }); return; }
+    if (pick < 0) return; if (alt && path) { wstring d = w.palDir; if (w.palJob->done() && w.palJob->l.err) { toast(w, trf(L"Introuvable : {}", {d}), true); return; } closeOverlay(w); w.deferred.push_back([&w, d] { navigate(w.tab(), d); }); return; }
     if (pick >= n) return; PalItem it = w.palItems[pick]; if (it.sec >= 0) { toggleSec(it.sec); return; }
     closeOverlay(w); w.deferred.push_back([&w, it, alt] { if (alt && !it.path.empty()) { Tab& t = w.tab(); navigate(t, parentOf(it.path)); t.wantSelect = {leafOf(it.path)}; refresh(t); } else if (it.fn) it.fn(); });
 }
@@ -589,14 +591,14 @@ static void drawZoomBox(Win& w, float W, float H) {
     ui->sheet(b, th.line); Rect x = b.inset(10, 14); Rect s = x.cutR(24); z = zoomOf(t); float k = s.h / 100; auto yOf = [&](float v) { return s.b() - v * k; };
     Rect tr{s.x + 9, s.y, 8, s.h}; u64 id = uid(&w, 501); if (ui->hover(s) && in.pressed[0] && !ui->active) ui->active = id; bool d = ui->dragging(id); if (ui->hover(s) || d) ui->cursor = IDC_HAND; if (d) { setZoom(t, (s.b() - in.my) / k); z = zoomOf(t); }
     gfx.fill(tr, mix(th.popup, th.text, .18f), 4); gfx.fill({tr.x, yOf(z), tr.w, s.b() - yOf(z)}, th.accent, 4); gfx.fill({tr.x - 5, yOf(z) - 9, 18, 18}, th.accent, 9);
-    static const struct { float z; const wchar_t *ic, *n; } M[] = {{100, IC_PIC, L"Très grandes icônes"}, {30, IC_GRID, L"Petites icônes"}, {20, IC_COLUMNS, L"Colonnes"}, {10, IC_ROWS, L"Liste"}, {0, IC_LIST, L"Détails"}}; int i = 0; x.cutR(4);
+    static const struct { float z; const wchar_t *ic, *n; } M[] = {{100, IC_PIC, ::tr(L"Très grandes icônes")}, {30, IC_GRID, ::tr(L"Petites icônes")}, {20, IC_COLUMNS, ::tr(L"Colonnes")}, {10, IC_ROWS, ::tr(L"Liste")}, {0, IC_LIST, ::tr(L"Détails")}}; int i = 0; x.cutR(4);
     for (auto& m : M) { Rect r{x.x, yOf(m.z) - 13, x.w, 26}; bool on = std::abs(z - m.z) < 2; if (on) gfx.fill(r, th.sel, 5); else if (ui->hover(r)) gfx.fill(r, th.hover, 5); Rect c = r.inset(6, 0); gfx.text(c.cutL(24), m.ic, F_ICON, on ? th.text : th.dim); gfx.text(c, m.n, F_UI, th.text); if (ui->clicked(uid(&w, 502, i++), r)) setZoom(t, m.z); }
     float cy = (yOf(100) + yOf(30)) / 2, cx = x.x + x.w / 2; if (b.h > 250) { for (int j = 0; j < 3; j++) { float a = 18.f + j * 12; gfx.stroke({cx - 34 + j * 14.f, cy + 26 - a - j * 8.f, a, a}, fade(th.dim, j == (z >= 75 ? 2 : z >= 50 ? 1 : z >= 30 ? 0 : 9) ? 1.f : .35f), 3, 2); } }
 }
 // Filtre par type : les types présents, du plus fréquent au plus rare, à cocher.
 static void drawKindsBox(Win& w, float W, float H) {
     auto& in = ui->in; bool alive = false; eachPanel(w.root.get(), [&](Panel& p) { alive |= &p.tab() == w.zoomTab; }); if (!alive) { closeOverlay(w); return; } Tab& t = *w.zoomTab;
-    struct Kind { wstring name; vector<wstring> exts; u64 n = 0; int score = 0; }; std::unordered_map<wstring, Kind> by; static const wstring DIR = L"Dossier"; bool wait = t.viaIndex() && t.res && !t.res->tallied;
+    struct Kind { wstring name; vector<wstring> exts; u64 n = 0; int score = 0; }; std::unordered_map<wstring, Kind> by; static const wstring DIR = tr(L"Dossier"); bool wait = t.viaIndex() && t.res && !t.res->tallied;
     auto add = [&](const wstring& name, const wstring& ext, u64 n) { auto& k = by[name]; k.n += n; if (std::find(k.exts.begin(), k.exts.end(), ext) == k.exts.end()) k.exts.push_back(ext); };
     if (t.res) { for (auto& [e, n] : t.res->exts) add(e == L"/" ? DIR : typeName(e), e, n); }
     else { wstring f = foldWide(t.query.s); for (size_t i = 0; i < t.base && i < t.list.items.size(); i++) { auto& it = t.list.items[i]; if (!isHidden(it) && (f.empty() || it.key.find(f) != wstring::npos)) add(it.dir ? DIR : typeName(it.ext), it.dir ? L"/" : it.ext, 1); } }
@@ -606,13 +608,13 @@ static void drawKindsBox(Win& w, float W, float H) {
     int n = (int)v.size(); const float rh = 28; bool some = !t.kinds.empty(); float bw = std::min(330.f, W - 8), list = std::clamp(n, 1, 14) * rh, bh = std::min(40 + list + 6 + (some ? 34 : 0), H - 8); Rect b{std::clamp(w.menuX, 4.f, std::max(4.f, W - bw - 4)), std::clamp(w.menuY, 4.f, std::max(4.f, H - bh - 4)), bw, bh};
     if ((in.pressed[0] || in.pressed[1]) && !b.has(in.mx, in.my)) { closeOverlay(w); ui->active = 1; return; }
     ui->sheet(b, th.line);
-    Rect h = b.cutT(40).inset(8, 6); int e = ui->edit(uid(&w, 601), h, w.kindQ, wait ? L"Comptage en cours..." : L"Filtrer " + plural(by.size(), L"type", L"types")); ui->focus = uid(&w, 601);
+    Rect h = b.cutT(40).inset(8, 6); int e = ui->edit(uid(&w, 601), h, w.kindQ, wait ? tr(L"Comptage en cours...") : tr(L"Filtrer ") + plural(by.size(), L"type", L"types")); ui->focus = uid(&w, 601);
     if (e & E_ESC) { closeOverlay(w); return; } if (e & E_CHANGED) { w.kindSel = 0; w.kindTarget = 0; return; }
-    if (some) { Rect f = b.cutB(34); gfx.fill({f.x + 1, f.y, f.w - 2, 1}, th.line); f = f.inset(8, 4); if (ui->button(uid(&w, 602), f.cutR(112), nullptr, L"Tout afficher")) { t.kinds.clear(); w.deferred.push_back([&t] { kindsChanged(t); }); } gfx.text(f.inset(6, 0), plural(t.kinds.size(), L"type coché", L"types cochés"), F_SMALL, th.dim); }
+    if (some) { Rect f = b.cutB(34); gfx.fill({f.x + 1, f.y, f.w - 2, 1}, th.line); f = f.inset(8, 4); if (ui->button(uid(&w, 602), f.cutR(112), nullptr, tr(L"Tout afficher"))) { t.kinds.clear(); w.deferred.push_back([&t] { kindsChanged(t); }); } gfx.text(f.inset(6, 0), plural(t.kinds.size(), L"type coché", L"types cochés"), F_SMALL, th.dim); }
     Rect l = b.inset(5, 0); l.h -= 5; int mv = in.key == VK_DOWN ? 1 : in.key == VK_UP ? -1 : 0, pick = -1; w.kindSel = std::clamp(w.kindSel, 0, std::max(0, n - 1));
     if (mv && n) { w.kindSel = (w.kindSel + mv + n) % n; float y = w.kindSel * rh; w.kindTarget = std::clamp(w.kindTarget, y + rh - l.h, y); in.key = 0; } if (e & E_ENTER && n) pick = w.kindSel;
     static float lx, ly; bool moved = in.mx != lx || in.my != ly; lx = in.mx; ly = in.my; ui->clip(l); if (ui->hover(l)) w.kindTarget -= in.wheel * rh * 3; vector<wstring> terms; if (!q.empty()) terms = {q};
-    if (!n) gfx.text({l.x, l.y, l.w, rh}, wait ? L"Comptage en cours..." : L"Aucun type ne correspond", F_SMALL, th.faint, A_CENTER);
+    if (!n) gfx.text({l.x, l.y, l.w, rh}, wait ? tr(L"Comptage en cours...") : tr(L"Aucun type ne correspond"), F_SMALL, th.faint, A_CENTER);
     for (int i = std::max(0, (int)(w.kindScroll / rh)); i < n; i++) {
         Rect r{l.x, l.y + i * rh - w.kindScroll, l.w, rh}; if (r.y > l.b()) break; auto& k = v[i]; if (ui->hover(r) && moved) w.kindSel = i; if (i == w.kindSel) gfx.fill(r, th.sel, 5); if (ui->clicked(uid(&w, 603, (int)hashStr(k.name)), r)) pick = i;
         Rect x = r.inset(8, 0), c = x.cutL(24); c = {c.x, c.y + (rh - 15) / 2, 15, 15}; bool on = t.kinds.count(k.name); if (on) gfx.fill(c, th.accent, 3), gfx.text(c, IC_CHECK, F_ICON_S, th.onAccent, A_CENTER); else gfx.stroke(c, i == w.kindSel ? th.dim : th.faint, 3);
@@ -631,7 +633,7 @@ static void drawMenuBox(Win& w, float W, float H) {
     ui->sheet(b, th.line);
     auto step = [&](int d) { if (vis.empty()) return; int at = (int)(std::find(vis.begin(), vis.end(), w.menuSel) - vis.begin()); if (at == (int)vis.size()) at = d > 0 ? -1 : 0; for (int k = 0; k < (int)vis.size(); k++) { at = (at + d + (int)vis.size()) % (int)vis.size(); if (!w.menu[vis[at]].sep && w.menu[vis[at]].enabled) break; } w.menuSel = vis[at]; };
     if (in.key == VK_DOWN) step(1), in.key = 0; if (in.key == VK_UP) step(-1), in.key = 0; int pick = -1; if (in.key == VK_RETURN) { pick = w.menuSel; in.key = 0; }
-    Rect q = b.cutT(36).inset(8, 5); int e = ui->edit(uid(&w, 201), q, w.menuFilter, L"Filtrer les actions"); ui->focus = uid(&w, 201); if (e & E_ESC) { closeOverlay(w); return; } if (e & E_CHANGED) { w.menuSel = -1; f = foldWide(w.menuFilter.s); for (int i = 0; i < (int)w.menu.size() && w.menuSel < 0; i++) if (!w.menu[i].sep && w.menu[i].enabled && foldWide(w.menu[i].label).find(f) != wstring::npos) w.menuSel = i; return; }
+    Rect q = b.cutT(36).inset(8, 5); int e = ui->edit(uid(&w, 201), q, w.menuFilter, tr(L"Filtrer les actions")); ui->focus = uid(&w, 201); if (e & E_ESC) { closeOverlay(w); return; } if (e & E_CHANGED) { w.menuSel = -1; f = foldWide(w.menuFilter.s); for (int i = 0; i < (int)w.menu.size() && w.menuSel < 0; i++) if (!w.menu[i].sep && w.menu[i].enabled && foldWide(w.menu[i].label).find(f) != wstring::npos) w.menuSel = i; return; }
     static float lx, ly; bool moved = in.mx != lx || in.my != ly; lx = in.mx; ly = in.my;
     for (int i : vis) {
         auto& m = w.menu[i]; if (m.sep) { gfx.fill({b.x + 8, b.y + 4, b.w - 16, 1}, th.line); b.cutT(9); continue; } Rect r = b.cutT(28).inset(5, 0);
@@ -642,16 +644,16 @@ static void drawMenuBox(Win& w, float W, float H) {
 }
 static void drawBatch(Win& w, float W, float H) {
     gfx.fill({0, 0, W, H}, rgb(0, .38f)); Rect b{0, 0, std::min(760.f, W - 40), std::min(560.f, H - 40)}; b.x = (W - b.w) / 2; b.y = (H - b.h) / 2; gfx.fill(b, th.popup, 8); gfx.stroke(b, th.line, 8); b = b.inset(18, 14);
-    gfx.text(b.cutT(30), L"Renommer " + plural(w.brPaths.size(), L"élément", L"éléments"), F_BOLD, th.text); b.cutT(4); bool ok; auto names = batchNames(w, ok); int ev = 0, changed = 0;
+    gfx.text(b.cutT(30), tr(L"Renommer ") + plural(w.brPaths.size(), L"élément", L"éléments"), F_BOLD, th.text); b.cutT(4); bool ok; auto names = batchNames(w, ok); int ev = 0, changed = 0;
     auto field = [&](int id, Rect r, const wchar_t* label, TextEdit& t, const wchar_t* hint) { gfx.text(r.cutT(18), label, F_SMALL, th.dim); ev |= ui->edit(uid(&w, id), r.cutT(30), t, hint); };
     if (ui->in.key == VK_TAB) { int k = 0; for (int i = 0; i < 3; i++) if (ui->focus == uid(&w, 301 + i)) k = i; ui->focus = uid(&w, 301 + (k + (ui->in.mods & M_SHIFT ? 2 : 1)) % 3); ui->in.key = 0; }
-    Rect f = b.cutT(50); float fw = (f.w - 20) / 3; field(301, f.cutL(fw), L"Rechercher", w.brFind, L"texte à remplacer"); f.cutL(10); field(302, f.cutL(fw), L"Remplacer par", w.brRepl, L"nouveau texte"); f.cutL(10); field(303, f, L"Modèle", w.brTpl, L"{nom}");
-    gfx.text(b.cutT(28), L"Modèle : {nom} nom actuel, {n} numéro, {n:3} numéro sur 3 chiffres, {date} date de modification", F_SMALL, th.faint);
+    Rect f = b.cutT(50); float fw = (f.w - 20) / 3; field(301, f.cutL(fw), tr(L"Rechercher"), w.brFind, tr(L"texte à remplacer")); f.cutL(10); field(302, f.cutL(fw), tr(L"Remplacer par"), w.brRepl, tr(L"nouveau texte")); f.cutL(10); field(303, f, tr(L"Modèle"), w.brTpl, tr(L"{nom}"));
+    gfx.text(b.cutT(28), tr(L"Modèle : {nom} nom actuel, {n} numéro, {n:3} numéro sur 3 chiffres, {date} date de modification"), F_SMALL, th.faint);
     Rect foot = b.cutB(40); gfx.fill(b, th.panel, 5); Rect l = b.inset(8, 4); ui->clip(l); if (ui->hover(l)) w.brTarget -= ui->in.wheel * 72; int n = (int)names.size();
     for (int i = 0; i < n; i++) { bool ch = leafOf(w.brPaths[i]) != names[i]; changed += ch; float y = l.y + i * 24 - w.brScroll; if (y + 24 < l.y || y > l.b()) continue; Rect r{l.x, y, l.w - 8, 24}; gfx.text(r.cutL(r.w / 2 - 14), leafOf(w.brPaths[i]), F_SMALL, th.dim); gfx.text(r.cutL(24), IC_RIGHT, F_ICON_S, th.faint, A_CENTER); gfx.text(r, names[i], F_SMALL, ch ? th.text : th.faint); }
     ui->unclip(); ui->scrollbar(uid(&w, 305), {b.r() - 9, b.y, 8, b.h}, n * 24.f, l.h, w.brTarget, w.brScroll); w.brScroll = ui->smooth(w.brScroll, w.brTarget); foot.cutT(10);
-    bool go = ui->button(uid(&w, 306), foot.cutR(150), nullptr, L"Renommer " + std::to_wstring(changed), false, ok && changed, ok && changed); foot.cutR(8); if (ui->button(uid(&w, 307), foot.cutR(90), nullptr, L"Annuler") || ev & E_ESC || ui->key(VK_ESCAPE)) { closeOverlay(w); return; }
-    if (!ok) gfx.text(foot, L"Noms en double ou invalides", F_SMALL, th.danger);
+    bool go = ui->button(uid(&w, 306), foot.cutR(150), nullptr, tr(L"Renommer ") + std::to_wstring(changed), false, ok && changed, ok && changed); foot.cutR(8); if (ui->button(uid(&w, 307), foot.cutR(90), nullptr, tr(L"Annuler")) || ev & E_ESC || ui->key(VK_ESCAPE)) { closeOverlay(w); return; }
+    if (!ok) gfx.text(foot, tr(L"Noms en double ou invalides"), F_SMALL, th.danger);
     if ((go || ev & E_ENTER) && ok && changed) w.deferred.push_back([&w] { applyBatchRename(w); });
 }
 
@@ -686,7 +688,7 @@ void drawWindow(Win& w, float W, float H) {
         // seul onglet de son panneau : le déplacer sur un côté ne laisserait rien, on l'y ouvre en double (comme Ctrl+D)
         bool twin = !copy && d.over == d.from && d.zone >= 0 && d.zone < 4 && d.from->tabs.size() == 1;
         if (d.idx < (int)d.from->tabs.size()) {  // l'onglet suit la souris
-            Tab& t = *d.from->tabs[d.idx]; dragLabel(W, H, t.path, L"", true, tabTitle(t), copy ? L"Copier l'onglet" : twin ? L"Ouvrir aussi ici" : stay ? L"Laisser ici" : L"Déplacer (Ctrl pour copier)", copy || twin);
+            Tab& t = *d.from->tabs[d.idx]; dragLabel(W, H, t.path, L"", true, tabTitle(t), copy ? tr(L"Copier l'onglet") : twin ? tr(L"Ouvrir aussi ici") : stay ? tr(L"Laisser ici") : tr(L"Déplacer (Ctrl pour copier)"), copy || twin);
         }
         if (in.released[0] || !in.down[0]) {
             d.on = false; copy |= twin; Panel *from = d.from, *to = d.over; int idx = d.idx, z = d.zone, at = d.at;
@@ -702,9 +704,9 @@ void drawWindow(Win& w, float W, float H) {
     // fichiers et dossiers glissés
     if (carrying) {
         auto& c = app.carry; auto& in = ui->in; ui->extDrag = false; DWORD k = (in.mods & M_CTRL ? MK_CONTROL : 0) | (in.mods & M_SHIFT ? MK_SHIFT : 0), e = c.zone < 0 && ui->dropOk ? dropEffect(c.files, ui->dropPath, k) : 0; if (!e) ui->dropOk = false;
-        static const wchar_t* side[] = {L"Ouvrir à gauche", L"Ouvrir à droite", L"Ouvrir en haut", L"Ouvrir en bas", L"Ouvrir dans un nouvel onglet", L"Ouvrir dans un nouvel onglet"};
+        static const wchar_t* side[] = {tr(L"Ouvrir à gauche"), tr(L"Ouvrir à droite"), tr(L"Ouvrir en haut"), tr(L"Ouvrir en bas"), tr(L"Ouvrir dans un nouvel onglet"), tr(L"Ouvrir dans un nouvel onglet")};
         wstring title = c.files.size() == 1 ? showLeaf(c.files[0]) : plural(c.files.size(), c.dirs ? L"dossier" : L"élément", c.dirs ? L"dossiers" : L"éléments"); POINT s;
-        dragLabel(W, H, c.files[0], c.dirs ? L"" : extOf(c.files[0]), c.dirs, title, c.zone >= 0 ? side[c.zone] : e ? (e == DROPEFFECT_MOVE ? L"Déplacer vers " : L"Copier vers ") + showLeaf(ui->dropPath) : c.dirs ? L"Choisissez où l'ouvrir" : L"Choisissez un dossier", c.zone >= 0 || e);
+        dragLabel(W, H, c.files[0], c.dirs ? L"" : extOf(c.files[0]), c.dirs, title, c.zone >= 0 ? side[c.zone] : e ? (e == DROPEFFECT_MOVE ? tr(L"Déplacer vers ") : tr(L"Copier vers ")) + showLeaf(ui->dropPath) : c.dirs ? tr(L"Choisissez où l'ouvrir") : tr(L"Choisissez un dossier"), c.zone >= 0 || e);
         if (!isRemote(c.files[0]) && in.down[0] && GetKeyState(VK_LBUTTON) < 0 && GetCursorPos(&s) && GetAncestor(WindowFromPoint(s), GA_ROOT) != w.h) {  // sorti de la fenêtre : Windows prend le relais
             c.ole = true; ui->dropOk = false; auto ref = [](Color x) { return RGB((int)(x.r * 255 + .5f), (int)(x.g * 255 + .5f), (int)(x.b * 255 + .5f)); }; DragLook look{ref(th.popup), ref(th.text), ref(th.line)};
             w.deferred.push_back([&w, title, look] { auto f = app.carry.files; dragFiles(w.h, f, title, look); app.carry.on = app.carry.ole = false; w.ui.in.down[0] = false; ReleaseCapture(); });

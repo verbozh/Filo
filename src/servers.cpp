@@ -69,8 +69,9 @@ std::shared_ptr<Root> rootAt(const wstring& r) { std::lock_guard g(pm); auto& p 
 void drop(const std::shared_ptr<Root>& r, std::unique_ptr<Conn> c) { { std::lock_guard g(pm); r->live--; } c.reset(); PostMessageW(wakeWnd, WM_APP_WAKE, 0, 0); }
 
 std::unique_ptr<Conn> dial(const wstring& root, Root& R, const std::function<void(Conn*)>& opening) {
-    const double t0 = nowMs(); Login l; if (!addressOf(root, l.at)) throw RemoteError{L"Adresse de serveur invalide", true};
-    std::lock_guard one(R.dialing); if (R.canceledAt > t0) throw RemoteError{L"Connexion annulée", true, true};  // une seule question à la fois par serveur
+    if (isZip(root)) { auto c = zipConn(zipFile(root)); if (opening) opening(c.get()); try { c->open(); } catch (...) { if (opening) opening(nullptr); throw; } std::lock_guard g(pm); R.live++; return c; }
+    const double t0 = nowMs(); Login l; if (!addressOf(root, l.at)) throw RemoteError{tr(L"Adresse de serveur invalide"), true};
+    std::lock_guard one(R.dialing); if (R.canceledAt > t0) throw RemoteError{tr(L"Connexion annulée"), true, true};  // une seule question à la fois par serveur
     struct Try { std::unordered_set<wstring> used; std::unordered_map<wstring, std::pair<wstring, bool>> given; bool canceled = false; }; auto st = std::make_shared<Try>(); bool known = false, keep = false;
     { std::lock_guard g(pm); for (auto& s : sites) if (rootOf(s.at) == root) { known = true; keep = s.keep; l.key = s.key; l.cert = s.cert; break; } }
     if (!profileName().empty()) l.knownHosts = appDataDir(false) + L"\\known_hosts";
@@ -78,18 +79,18 @@ std::unique_ptr<Conn> dial(const wstring& root, Root& R, const std::function<voi
     l.ask.secret = [=, proto = l.at.proto](const wstring& label, bool password, wstring& ans) {
         const wstring key = !password ? L"" : label.rfind(L"Phrase", 0) == 0 ? root + L"#cle" : root; bool again = password && !st->used.insert(key).second;
         if (password && !again) { { std::lock_guard g(pm); if (auto s = secrets.find(key); s != secrets.end()) { ans = s->second; return true; } } if (keep && credRead(key, ans)) return true; }
-        auto a = makeAsk(L"Connexion à " + who, again ? L"Refusé par le serveur. Réessayez." : proto == Proto::Ftp && password ? L"Cette connexion n'est pas chiffrée : le mot de passe peut être lu sur le réseau." : L"", {L"Se connecter", L"Annuler"}); a->hasEdit = true; a->secret = password; a->label = label;
-        if (password && known) a->check = L"Enregistrer le mot de passe", a->checked = keep;
+        auto a = makeAsk(trf(L"Connexion à {}", {who}), again ? tr(L"Refusé par le serveur. Réessayez.") : proto == Proto::Ftp && password ? tr(L"Cette connexion n'est pas chiffrée : le mot de passe peut être lu sur le réseau.") : L"", {tr(L"Se connecter"), tr(L"Annuler")}); a->hasEdit = true; a->secret = password; a->label = tr(label.c_str());
+        if (password && known) a->check = tr(L"Enregistrer le mot de passe"), a->checked = keep;
         bool save = false; if (askWait(a, &ans, &save)) { st->canceled = true; return false; } if (password) st->given[key] = {ans, save}; return true;
     };
-    l.ask.trust = [=](const wstring& title, const wstring& text, const wstring& print) { auto a = makeAsk(title, text, {L"Faire confiance", L"Annuler"}); a->print = print; if (!askWait(a)) return true; st->canceled = true; return false; };
+    l.ask.trust = [=](const wstring& title, const wstring& text, const wstring& print) { auto a = makeAsk(title, text, {tr(L"Faire confiance"), tr(L"Annuler")}); a->print = print; if (!askWait(a)) return true; st->canceled = true; return false; };
     l.certAccepted = [=](const wstring& p) { { std::lock_guard g(pm); certs[root] = p; } onUi([=] { { std::lock_guard g(pm); for (auto& s : sites) if (rootOf(s.at) == root) s.cert = p; } saveSites(); }); };
     for (int n = 0;; n++) {
         { std::lock_guard g(pm); if (auto c = certs.find(root); c != certs.end()) l.cert = c->second; }  // accepté pendant cette session
         auto c = l.at.proto == Proto::Sftp ? sftpConn(l) : ftpConn(l); if (opening) opening(c.get());
         try { c->open(); }
         catch (RemoteError& e) {
-            if (opening) opening(nullptr); if (st->canceled) { R.canceledAt = nowMs(); throw RemoteError{L"Connexion annulée", true, true}; }
+            if (opening) opening(nullptr); if (st->canceled) { R.canceledAt = nowMs(); throw RemoteError{tr(L"Connexion annulée"), true, true}; }
             if (e.auth) { { std::lock_guard g(pm); secrets.erase(root); secrets.erase(root + L"#cle"); } st->given.clear(); if (l.at.proto != Proto::Sftp && n < 2) continue; } throw;  // ssh repose la question de lui-même
         }
         for (auto& [k, v] : st->given) {
@@ -134,7 +135,7 @@ void remoteList(const wstring& path, Listing& o) {
             o.path = resolveHome(c, path);
             for (auto& r : c.list(serverPath(o.path))) { Item i; i.name = nameFromServer(r.name); i.key = foldWide(prettyName(i.name)); i.hid = hashStr(i.name) | 1; i.dir = r.dir; i.link = r.link; i.mode = (u16)r.mode; i.mtime = r.mtime; i.hidden = i.name[0] == L'.'; if (!r.dir) i.ext = extOf(i.name), i.size = r.size, i.sized = true; o.items.push_back(std::move(i)); }
         });
-    } catch (RemoteError& e) { o.items.clear(); o.errText = e.text; o.offline = e.lost; }
+    } catch (RemoteError& e) { o.items.clear(); o.errText = tr(e.text.c_str()); o.offline = e.lost; }
 }
 void remoteHead(const wstring& path, size_t max, string& out) { try { withConn(path, [&](Conn& c) { c.get(serverPath(path), [&](const char* p, size_t n) { out.append(p, std::min(n, max - out.size())); return out.size() < max; }); }); } catch (RemoteError&) { out.clear(); } }
 
@@ -150,15 +151,15 @@ void loadSites() {
 }
 const Site* siteOf(const wstring& p) { wstring r = remoteRoot(p); for (auto& s : sites) if (rootOf(s.at) == r) return &s; return nullptr; }
 wstring sitePath(const Site& s) { wstring r = rootOf(s.at); string d = toUtf8(s.dir); if (d.empty()) return r + L"\\~"; return fromServer(r, d); }
-wstring siteName(const wstring& p) { { std::lock_guard g(pm); wstring r = remoteRoot(p); for (auto& s : sites) if (rootOf(s.at) == r && !s.name.empty()) return s.name; } Address a; return addressOf(p, a) ? a.host : p; }
+wstring siteName(const wstring& p) { if (isZip(p)) return leafOf(zipFile(p)); { std::lock_guard g(pm); wstring r = remoteRoot(p); for (auto& s : sites) if (rootOf(s.at) == r && !s.name.empty()) return s.name; } Address a; return addressOf(p, a) ? a.host : p; }
 static void removeSite(int i) { wstring r; { std::lock_guard g(pm); r = rootOf(sites[i].at); sites.erase(sites.begin() + i); } if (!siteOf(r)) credErase(r); saveSites(); invalidateAll(); }
 void serverMenu(Win& w, int i, float x, float y) {
     if (i < 0 || i >= (int)sites.size()) return; Win* W = &w; const Site s = sites[i]; wstring p = sitePath(s), r = rootOf(s.at); vector<MenuItem> m;
-    m.push_back({L"", L"Ouvrir", L"", [=] { navigate(W->tab(), p); }}); m.push_back({IC_ADD, L"Ouvrir dans un nouvel onglet", L"Clic milieu", [=] { openTab(*W, *W->focus, p); }}); m.push_back({.sep = true});
-    if (s.at.proto == Proto::Sftp) m.push_back({IC_TERMINAL, L"Ouvrir un terminal SSH", L"", [=] { remoteTerminal(*W, p); }}); m.push_back({IC_LINK, L"Copier l'adresse", L"", [=] { clipSetText(W->h, toUrl(r)); toast(*W, L"Adresse copiée"); }});
-    if (online(r)) m.push_back({IC_CLOSE, L"Se déconnecter", L"", [=] { disconnect(r); }}); m.push_back({.sep = true});
-    m.push_back({IC_RENAME, L"Modifier...", L"", [=] { editServer(*W, i); }});
-    m.push_back({IC_DELETE, L"Retirer de la liste", L"", [=] { auto a = makeAsk(L"Retirer « " + siteName(r) + L" » ?", L"Le serveur quitte la liste de Filo et son mot de passe enregistré est effacé. Rien ne change sur le serveur.", {L"Retirer", L"Annuler"}); a->done = [=](int b, const wstring&, bool) { if (!b && i < (int)sites.size() && rootOf(sites[i].at) == r) removeSite(i); }; ask(a); }, false, true, true});
+    m.push_back({L"", tr(L"Ouvrir"), L"", [=] { navigate(W->tab(), p); }}); m.push_back({IC_ADD, tr(L"Ouvrir dans un nouvel onglet"), L"Clic milieu", [=] { openTab(*W, *W->focus, p); }}); m.push_back({.sep = true});
+    if (s.at.proto == Proto::Sftp) m.push_back({IC_TERMINAL, tr(L"Ouvrir un terminal SSH"), L"", [=] { remoteTerminal(*W, p); }}); m.push_back({IC_LINK, tr(L"Copier l'adresse"), L"", [=] { clipSetText(W->h, toUrl(r)); toast(*W, tr(L"Adresse copiée")); }});
+    if (online(r)) m.push_back({IC_CLOSE, tr(L"Se déconnecter"), L"", [=] { disconnect(r); }}); m.push_back({.sep = true});
+    m.push_back({IC_RENAME, tr(L"Modifier..."), L"", [=] { editServer(*W, i); }});
+    m.push_back({IC_DELETE, tr(L"Retirer de la liste"), L"", [=] { auto a = makeAsk(trf(L"Retirer {} ?", {q(siteName(r))}), tr(L"Le serveur quitte la liste de Filo et son mot de passe enregistré est effacé. Rien ne change sur le serveur."), {tr(L"Retirer"), tr(L"Annuler")}); a->done = [=](int b, const wstring&, bool) { if (!b && i < (int)sites.size() && rootOf(sites[i].at) == r) removeSite(i); }; ask(a); }, false, true, true});
     openMenu(w, std::move(m), x, y);
 }
 
@@ -191,8 +192,8 @@ static bool storeServer(ServerForm& f, wstring& path) {
     Site s = f.s; auto trim = [](wstring v) { while (!v.empty() && iswspace(v.back())) v.pop_back(); while (!v.empty() && iswspace(v[0])) v.erase(0, 1); return v; }; s.at.host = foldWide(trim(f.host.s)); s.at.user = trim(f.user.s); s.dir = trim(f.dir.s); s.name = trim(f.name.s); s.key = s.at.proto == Proto::Sftp ? trim(f.key.s) : L""; wstring port = trim(f.port.s);
     if (s.at.host.find(L':') != wstring::npos && s.at.host[0] != L'[') s.at.host = L"[" + s.at.host + L"]";  // IPv6
     s.at.port = port.empty() ? 0 : port.find_first_not_of(L"0123456789") == wstring::npos && port.size() < 6 ? _wtoi(port.c_str()) : -1; Address a;
-    if (s.at.host.empty()) { f.err = L"Indiquez l'adresse du serveur"; return false; } if (s.at.port < 0 || !addressOf(rootOf(s.at), a)) { f.err = L"Adresse, port ou utilisateur invalide"; return false; }
-    if (!s.key.empty() && GetFileAttributesW(s.key.c_str()) == INVALID_FILE_ATTRIBUTES) { f.err = L"Clé privée introuvable"; return false; }
+    if (s.at.host.empty()) { f.err = tr(L"Indiquez l'adresse du serveur"); return false; } if (s.at.port < 0 || !addressOf(rootOf(s.at), a)) { f.err = tr(L"Adresse, port ou utilisateur invalide"); return false; }
+    if (!s.key.empty() && GetFileAttributesW(s.key.c_str()) == INVALID_FILE_ATTRIBUTES) { f.err = tr(L"Clé privée introuvable"); return false; }
     s.at = a; wstring root = rootOf(a), old = f.index >= 0 ? rootOf(f.s.at) : L""; if (f.index >= 0) old = rootOf(sites[f.index].at); if (old != root) s.cert.clear();
     { std::lock_guard g(pm); if (f.index >= 0) sites[f.index] = s; else sites.push_back(s); if (!f.pass.s.empty()) secrets[root] = f.pass.s; }
     if (!old.empty() && old != root && !siteOf(old)) credErase(old); if (!s.keep) credErase(root); else if (!f.pass.s.empty()) credWrite(root, f.pass.s);
@@ -200,28 +201,28 @@ static bool storeServer(ServerForm& f, wstring& path) {
 }
 static void pickKey(Win& w) {
     ComPtr<IFileOpenDialog> d; if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return; wchar_t b[MAX_PATH]; ExpandEnvironmentStringsW(L"%USERPROFILE%\\.ssh", b, MAX_PATH); ComPtr<IShellItem> at; if (SUCCEEDED(SHCreateItemFromParsingName(b, nullptr, IID_PPV_ARGS(&at)))) d->SetFolder(at.Get());
-    d->SetTitle(L"Clé privée SSH"); ComPtr<IShellItem> r; PWSTR p = nullptr; if (FAILED(d->Show(w.h)) || FAILED(d->GetResult(&r)) || FAILED(r->GetDisplayName(SIGDN_FILESYSPATH, &p))) return; if (w.srv) w.srv->key.set(p); CoTaskMemFree(p); invalidate(w);
+    d->SetTitle(tr(L"Clé privée SSH")); ComPtr<IShellItem> r; PWSTR p = nullptr; if (FAILED(d->Show(w.h)) || FAILED(d->GetResult(&r)) || FAILED(r->GetDisplayName(SIGDN_FILESYSPATH, &p))) return; if (w.srv) w.srv->key.set(p); CoTaskMemFree(p); invalidate(w);
 }
 void drawServer(Win& w, float W, float H) {
     gfx.fill({0, 0, W, H}, rgb(0, .38f)); if (!w.srv) { closeOverlay(w); return; } auto f = w.srv; auto& s = f->s; const bool sftp = s.at.proto == Proto::Sftp; const float gap = 12, row = 18 + 32 + gap;
     Rect b{0, 0, std::min(500.f, W - 32), 18 + 34 + 32 + gap + row * (sftp ? 4 : 3) + 30 + 24 + 32 + 18}; b.x = std::round((W - b.w) / 2); b.y = std::round(std::max(8.f, (H - b.h) / 2)); ui->sheet(b, th.line); b = b.inset(20, 18);
-    gfx.text(b.cutT(34), f->index < 0 ? L"Ajouter un serveur" : L"Modifier le serveur", F_BOLD, th.text); int ev = 0; vector<u64> order;
-    { Rect p = b.cutT(32); b.cutT(gap); gfx.fill(p, th.field, 6); static const wchar_t *N[] = {L"SFTP", L"FTPS", L"FTP"}, *T[] = {L"Chiffré, par SSH", L"FTP chiffré par TLS", L"Non chiffré"}; float cw = p.w / 3; for (int i = 0; i < 3; i++) { Rect c = p.cutL(cw).inset(2); bool on = (int)s.at.proto == i; if (on) gfx.fill(c, th.sel, 5); else if (ui->hover(c)) gfx.fill(c, th.hover, 5); gfx.text(c, N[i], F_UI, on ? th.text : th.dim, A_CENTER); ui->tooltip(c, T[i]); if (ui->clicked(uid(&w, 720, i), c)) s.at.proto = (Proto)i; } }
+    gfx.text(b.cutT(34), f->index < 0 ? tr(L"Ajouter un serveur") : tr(L"Modifier le serveur"), F_BOLD, th.text); int ev = 0; vector<u64> order;
+    { Rect p = b.cutT(32); b.cutT(gap); gfx.fill(p, th.field, 6); static const wchar_t *N[] = {L"SFTP", L"FTPS", L"FTP"}, *T[] = {tr(L"Chiffré, par SSH"), tr(L"FTP chiffré par TLS"), tr(L"Non chiffré")}; float cw = p.w / 3; for (int i = 0; i < 3; i++) { Rect c = p.cutL(cw).inset(2); bool on = (int)s.at.proto == i; if (on) gfx.fill(c, th.sel, 5); else if (ui->hover(c)) gfx.fill(c, th.hover, 5); gfx.text(c, N[i], F_UI, on ? th.text : th.dim, A_CENTER); ui->tooltip(c, T[i]); if (ui->clicked(uid(&w, 720, i), c)) s.at.proto = (Proto)i; } }
     auto field = [&](int id, Rect r, const wchar_t* label, TextEdit& t, const wchar_t* hint) { gfx.text(r.cutT(18), label, F_SMALL, th.dim); order.push_back(uid(&w, id)); int e = ui->edit(uid(&w, id), r.cutT(32), t, hint); ev |= e; return e; };
     Rect r = b.cutT(row), q = r.cutR(86); r.cutR(gap);
     auto split = [&] {  // « utilisateur@hôte:port/dossier », avec ou sans « sftp:// »
         wstring h = f->host.s, path, pw; if (h.find(L"://") == wstring::npos) { if (h.find_first_of(L"@/") == wstring::npos && std::count(h.begin(), h.end(), L':') != 1) return; h = toUrl(rootOf({s.at.proto, L"", L"x"})).substr(0, s.at.proto == Proto::Ftp ? 6 : 7) + h; }
         if (!fromUrl(h, path, pw)) return; addressOf(path, s.at); f->host.set(s.at.host); if (s.at.port) f->port.set(std::to_wstring(s.at.port)); if (!s.at.user.empty()) f->user.set(s.at.user); if (!pw.empty()) f->pass.set(pw); if (path.size() > remoteRoot(path).size() && !path.ends_with(L"\\~")) f->dir.set(toWide(serverPath(path))); };
-    field(701, r, L"Serveur", f->host, L"exemple.fr"); if (ui->focus != uid(&w, 701)) split();
-    field(702, q, L"Port", f->port, sftp ? L"22" : L"21"); r = b.cutT(row); q = r.cutR((r.w - gap) / 2); r.cutR(gap); field(703, r, L"Utilisateur", f->user, L""); field(704, q, L"Mot de passe", f->pass, f->index >= 0 && s.keep ? L"Enregistré" : L"Demandé à la connexion");
-    if (sftp) { r = b.cutT(row); q = r.cutR(104); q.cutT(18); q.h = 32; r.cutR(8); field(705, r, L"Clé privée (facultative)", f->key, L"Les clés de votre dossier .ssh sont essayées d'office"); if (ui->button(uid(&w, 721), q, nullptr, L"Parcourir...")) w.deferred.push_back([&w] { pickKey(w); }); }
-    r = b.cutT(row); q = r.cutR((r.w - gap) / 2); r.cutR(gap); field(706, r, L"Dossier de départ", f->dir, L"Celui du serveur"); field(707, q, L"Nom affiché", f->name, f->host.s.empty() ? L"" : f->host.s.c_str());
-    r = b.cutT(30); r.h = 24; gfx.text(r, L"Enregistrer le mot de passe dans Windows", F_UI, th.text); if (ui->toggle(uid(&w, 722), r, s.keep)) s.keep = !s.keep;
-    r = b.cutT(24); if (!f->err.empty()) gfx.text(r, f->err, F_SMALL, th.danger); else if (s.at.proto == Proto::Ftp) gfx.text(r, L"FTP simple : mot de passe et fichiers circulent en clair. Préférez SFTP ou FTPS.", F_SMALL, th.dim);
+    field(701, r, tr(L"Serveur"), f->host, tr(L"exemple.fr")); if (ui->focus != uid(&w, 701)) split();
+    field(702, q, tr(L"Port"), f->port, sftp ? L"22" : L"21"); r = b.cutT(row); q = r.cutR((r.w - gap) / 2); r.cutR(gap); field(703, r, tr(L"Utilisateur"), f->user, L""); field(704, q, tr(L"Mot de passe"), f->pass, f->index >= 0 && s.keep ? tr(L"Enregistré") : tr(L"Demandé à la connexion"));
+    if (sftp) { r = b.cutT(row); q = r.cutR(104); q.cutT(18); q.h = 32; r.cutR(8); field(705, r, tr(L"Clé privée (facultative)"), f->key, tr(L"Les clés de votre dossier .ssh sont essayées d'office")); if (ui->button(uid(&w, 721), q, nullptr, tr(L"Parcourir..."))) w.deferred.push_back([&w] { pickKey(w); }); }
+    r = b.cutT(row); q = r.cutR((r.w - gap) / 2); r.cutR(gap); field(706, r, tr(L"Dossier de départ"), f->dir, tr(L"Celui du serveur")); field(707, q, tr(L"Nom affiché"), f->name, f->host.s.empty() ? L"" : f->host.s.c_str());
+    r = b.cutT(30); r.h = 24; gfx.text(r, tr(L"Enregistrer le mot de passe dans Windows"), F_UI, th.text); if (ui->toggle(uid(&w, 722), r, s.keep)) s.keep = !s.keep;
+    r = b.cutT(24); if (!f->err.empty()) gfx.text(r, f->err, F_SMALL, th.danger); else if (s.at.proto == Proto::Ftp) gfx.text(r, tr(L"FTP simple : mot de passe et fichiers circulent en clair. Préférez SFTP ou FTPS."), F_SMALL, th.dim);
     if (ui->in.key == VK_TAB) { int k = (int)(std::find(order.begin(), order.end(), ui->focus) - order.begin()), n = (int)order.size(); ui->focus = order[(k + (ui->in.mods & M_SHIFT ? n - 1 : 1)) % n]; ui->in.key = 0; for (auto* t : {&f->host, &f->port, &f->user, &f->pass, &f->key, &f->dir, &f->name}) t->anchor = 0, t->caret = (int)t->s.size(); }
-    Rect foot = b.cutB(32); int act = 0; if (ui->button(uid(&w, 723), foot.cutR(116), nullptr, L"Se connecter", false, true, true)) act = 1; foot.cutR(8); if (ui->button(uid(&w, 724), foot.cutR(100), nullptr, L"Enregistrer")) act = 2; foot.cutR(8); if (ui->button(uid(&w, 725), foot.cutR(84), nullptr, L"Annuler")) act = 3;
-    if (size_t n = f->import.size(); n && foot.w > 130 && ui->button(uid(&w, 726), foot.cutL(std::min(foot.w - 8, 150.f)), nullptr, L"Importer de WinSCP")) act = 4; if (!f->import.empty()) ui->tooltip({b.x, foot.y, 150, 32}, std::to_wstring(f->import.size()) + (f->import.size() > 1 ? L" serveurs trouvés" : L" serveur trouvé") + L". Les mots de passe ne sont pas repris.");
+    Rect foot = b.cutB(32); int act = 0; if (ui->button(uid(&w, 723), foot.cutR(116), nullptr, tr(L"Se connecter"), false, true, true)) act = 1; foot.cutR(8); if (ui->button(uid(&w, 724), foot.cutR(100), nullptr, tr(L"Enregistrer"))) act = 2; foot.cutR(8); if (ui->button(uid(&w, 725), foot.cutR(84), nullptr, tr(L"Annuler"))) act = 3;
+    if (size_t n = f->import.size(); n && foot.w > 130 && ui->button(uid(&w, 726), foot.cutL(std::min(foot.w - 8, 150.f)), nullptr, tr(L"Importer de WinSCP"))) act = 4; if (!f->import.empty()) ui->tooltip({b.x, foot.y, 150, 32}, trf(f->import.size() > 1 ? L"{} serveurs trouvés. Les mots de passe ne sont pas repris." : L"{} serveur trouvé. Les mots de passe ne sont pas repris.", {std::to_wstring(f->import.size())}));
     if (ev & E_ENTER) act = 1; if (ev & E_ESC || ui->key(VK_ESCAPE)) act = 3; ui->in.key = 0; if (!act) return;
-    if (act == 4) { w.deferred.push_back([&w, f] { int n = 0; { std::lock_guard g(pm); for (auto& x : f->import) if (std::none_of(sites.begin(), sites.end(), [&](auto& o) { return rootOf(o.at) == rootOf(x.at) && o.dir == x.dir; })) sites.push_back(x), n++; } saveSites(); toast(w, n > 1 ? std::to_wstring(n) + L" serveurs ajoutés" : n ? L"Serveur ajouté" : L"Ces serveurs sont déjà dans la liste"); }); closeOverlay(w); w.srv = nullptr; return; }
+    if (act == 4) { w.deferred.push_back([&w, f] { int n = 0; { std::lock_guard g(pm); for (auto& x : f->import) if (std::none_of(sites.begin(), sites.end(), [&](auto& o) { return rootOf(o.at) == rootOf(x.at) && o.dir == x.dir; })) sites.push_back(x), n++; } saveSites(); toast(w, n > 1 ? trf(L"{} serveurs ajoutés", {std::to_wstring(n)}) : wstring(tr(n ? L"Serveur ajouté" : L"Ces serveurs sont déjà dans la liste"))); }); closeOverlay(w); w.srv = nullptr; return; }
     if (act < 3) split(); wstring path; if (act < 3 && !storeServer(*f, path)) return; closeOverlay(w); SecureZeroMemory(f->pass.s.data(), f->pass.s.size() * 2); w.srv = nullptr; if (act == 1) w.deferred.push_back([&w, path] { navigate(w.tab(), path); });
 }

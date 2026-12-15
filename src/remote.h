@@ -47,6 +47,7 @@ struct Conn {  // une connexion ne sert qu'à un thread à la fois ; seul abort(
 };
 std::unique_ptr<Conn> sftpConn(const Login& l);
 std::unique_ptr<Conn> ftpConn(const Login& l);
+std::unique_ptr<Conn> zipConn(const wstring& archive);                    // lecture seule
 bool parseListLine(const string& line, RItem& o, int year, int month);   // réponses LIST, formats Unix et Windows
 bool parseMlsdLine(const string& line, RItem& o);
 string joinServer(const string& dir, const string& name);

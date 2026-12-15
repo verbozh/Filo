@@ -63,7 +63,7 @@ struct Sftp : Conn {
         wstring f = foldWide(q);
         if (f.find(L"(yes/no") != wstring::npos) {
             wstring print; if (size_t a = q.find(L"SHA256:"); a != wstring::npos) { size_t e = a; while (e < q.size() && q[e] > 32) e++; print = q.substr(a, e - a); while (!print.empty() && print.back() == L'.') print.pop_back(); }
-            if (l.ask.trust && l.ask.trust(L"Première connexion à " + l.at.host, L"Filo ne connaît pas encore ce serveur. Vérifiez que cette empreinte est bien la sienne.", print)) return "1yes";
+            if (l.ask.trust && l.ask.trust(trf(L"Première connexion à {}", {l.at.host}), tr(L"Filo ne connaît pas encore ce serveur. Vérifiez que cette empreinte est bien la sienne."), print)) return "1yes";
             canceled = true; return "0";
         }
         bool phrase = f.find(L"passphrase") != wstring::npos, pw = phrase || f.find(L"password") != wstring::npos || f.find(L"mot de passe") != wstring::npos; wstring a;
@@ -94,14 +94,14 @@ struct Sftp : Conn {
         if (aborted) throw RemoteError{L"Interrompu", true, true};
         if (proc) WaitForSingleObject(proc.h, 2000);
         Sleep(50); string e; { std::lock_guard g(em); e = errText; } auto has = [&](const char* s) { return e.find(s) != string::npos; }; const wstring h = l.at.host, port = std::to_wstring(portOf(l.at)); wstring t;
-        if (has("IDENTIFICATION HAS CHANGED")) t = L"La clé de " + h + L" a changé : serveur réinstallé, ou usurpé. Vérifiez auprès de son administrateur, puis lancez « ssh-keygen -R " + (port == L"22" ? h : L"[" + h + L"]:" + port) + L" »";
+        if (has("IDENTIFICATION HAS CHANGED")) t = trf(L"La clé de {} a changé : serveur réinstallé, ou usurpé. Vérifiez auprès de son administrateur, puis lancez {}", {h, q(L"ssh-keygen -R " + (port == L"22" ? h : L"[" + h + L"]:" + port))});
         else if (has("Host key verification failed")) t = L"Le serveur n'a pas été reconnu";
         else if (has("invalid format") || has("error in libcrypto")) t = L"Clé privée illisible. Une clé PuTTY (.ppk) doit être convertie au format OpenSSH avec PuTTYgen";
         else if (has("UNPROTECTED PRIVATE KEY")) t = L"Clé privée refusée : d'autres utilisateurs de ce PC peuvent la lire";
-        else if (has("Permission denied") || has("Too many authentication")) t = L"Identifiant, mot de passe ou clé refusé par " + h;
-        else if (has("Could not resolve")) t = L"Serveur introuvable : " + h;
-        else if (has("Connection refused")) t = h + L" refuse la connexion sur le port " + port;
-        else if (has("timed out") || has("not responding")) t = h + L" ne répond pas";
+        else if (has("Permission denied") || has("Too many authentication")) t = trf(L"Identifiant, mot de passe ou clé refusé par {}", {h});
+        else if (has("Could not resolve")) t = trf(L"Serveur introuvable : {}", {h});
+        else if (has("Connection refused")) t = trf(L"{} refuse la connexion sur le port {}", {h, port});
+        else if (has("timed out") || has("not responding")) t = trf(L"{} ne répond pas", {h});
         else if (has("subsystem request failed")) t = L"Ce serveur n'accepte pas le SFTP";
         else { while (!e.empty() && (u8)e.back() <= 32) e.pop_back(); size_t k = e.find_last_of("\r\n"); t = L"Connexion perdue" + (e.empty() ? wstring() : L" : " + toWide(k == string::npos ? e : e.substr(k + 1))); }
         throw RemoteError{t, true, false, has("Permission denied") || has("Too many authentication")};
@@ -127,7 +127,7 @@ struct Sftp : Conn {
         HANDLE pass[] = {ci.h, co.h, ce.h}; SIZE_T n = 0; InitializeProcThreadAttributeList(nullptr, 1, 0, &n); vector<char> al(n); STARTUPINFOEXW si{}; auto& s = si.StartupInfo; s.cb = sizeof si; s.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW; s.wShowWindow = SW_HIDE; s.hStdInput = ci.h; s.hStdOutput = co.h; s.hStdError = ce.h;
         si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)al.data(); InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &n); UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, pass, sizeof pass, nullptr, nullptr);  // ssh ne reçoit rien d'autre
         PROCESS_INFORMATION pi{}; BOOL ok = CreateProcessW(ssh.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT, env.data(), nullptr, &s, &pi); DWORD e = GetLastError(); DeleteProcThreadAttributeList(si.lpAttributeList);
-        if (!ok) throw RemoteError{L"ssh ne démarre pas : " + lastErrorText(e), true};
+        if (!ok) throw RemoteError{trf(L"ssh ne démarre pas : {}", {lastErrorText(e)}), true};
         { std::lock_guard g(m); proc.h = pi.hProcess; job.h = CreateJobObjectW(nullptr, nullptr); JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{}; li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(job.h, JobObjectExtendedLimitInformation, &li, sizeof li); AssignProcessToJobObject(job.h, pi.hProcess); }
         askT = std::thread([this, ask] { serveAsk(ask); }); errT = std::thread([this] { char b[2048]; DWORD k; while (ReadFile(err.h, b, sizeof b, &k, nullptr) && k) { std::lock_guard g(em); if (errText.size() < 65536) errText.append(b, k); } });
         ResumeThread(pi.hThread); CloseHandle(pi.hThread); ci.close(); co.close(); ce.close(); if (aborted) abort();
@@ -217,7 +217,7 @@ struct Sftp : Conn {
             else { unlink(p); kept = true; rename(tmp, p); }
         } catch (RemoteError& e) {
             if (e.lost) throw;
-            if (kept) throw RemoteError{L"le nouveau contenu est resté dans « " + nameFromServer(tmp.substr(tmp.rfind('/') + 1)) + L" » : " + e.text};
+            if (kept) throw RemoteError{trf(L"le nouveau contenu est resté dans {} : {}", {q(nameFromServer(tmp.substr(tmp.rfind('/') + 1))), tr(e.text.c_str())})};
             try { if (opened) close(h); unlink(tmp); } catch (RemoteError&) {}
             throw;
         }

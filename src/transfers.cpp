@@ -7,7 +7,7 @@
 #include <shlwapi.h>
 
 static wstring longPath(const wstring& p) { return p.size() < 240 || p.rfind(L"\\\\", 0) == 0 ? p : L"\\\\?\\" + p; }
-static wstring plural(u64 n, const wchar_t* one, const wchar_t* many) { return fmtCount(n) + L" " + (n > 1 ? many : one); }
+static wstring plural(u64 n, const wchar_t* one, const wchar_t* many) { return fmtCount(n) + L" " + tr((english() ? n != 1 : n > 1) ? many : one); }
 static RemoteError stopped() { return {L"Interrompu", false, true}; }
 static u64 ftOf(const FILETIME& f) { return (u64)f.dwHighDateTime << 32 | f.dwLowDateTime; }
 
@@ -18,7 +18,7 @@ struct Job {
     std::atomic<bool> cancel{false}; std::atomic<u64> done{0}, total{0}; std::atomic<int> n{0}, files{0}; std::atomic<bool> over{false};
     std::mutex m; wstring now; vector<wstring> errs; vector<Conn*> live;
     double born = nowMs(), cancelAt = 0, lastAt = 0, speed = 0; u64 lastDone = 0;  // thread d'interface
-    void error(const wstring& what, const wstring& why) { std::lock_guard g(m); if (errs.size() < 200) errs.push_back(what + L" : " + why); }
+    void error(const wstring& what, const wstring& why) { std::lock_guard g(m); if (errs.size() < 200) errs.push_back(what + (english() ? L": " : L" : ") + tr(why.c_str())); }
     size_t errors() { std::lock_guard g(m); return errs.size(); }
 };
 vector<std::shared_ptr<Job>> jobs; constexpr int PARALLEL = 3;
@@ -40,7 +40,7 @@ struct Runner {
     template <class F> void retry(F f) {
         for (int k = 0;; k++) try { f(); return; } catch (RemoteError& e) {
             if (e.lost) dropAll(true); if (j.cancel) throw stopped(); if (!e.lost || e.canceled || e.auth || k == 3) throw;
-            { std::lock_guard g(j.m); j.now = L"Reconnexion..."; } for (int t = 0; t < (20 << k); t++) { Sleep(100); check(); }
+            { std::lock_guard g(j.m); j.now = tr(L"Reconnexion..."); } for (int t = 0; t < (20 << k); t++) { Sleep(100); check(); }
         }
     }
 
@@ -81,7 +81,7 @@ struct Runner {
     bool settle(const Ent& e, wstring& to, RItem& old, bool& replace) {
         replace = false; if (!existing(to, old)) return true; if (old.dir) throw RemoteError{L"un dossier porte déjà ce nom"};
         auto p = policy; if (p == ASK) {
-            auto info = [](u64 s, u32 t) { return fmtSize(s) + (t ? L", modifié le " + fmtDate(t) : L""); }; auto a = makeAsk(L"« " + prettyName(leafOf(to)) + L" » existe déjà", L"À remplacer : " + info(old.size, old.mtime) + L"\nNouveau : " + info(e.size, e.mtime), {L"Remplacer", L"Garder les deux", L"Ignorer", L"Arrêter"}); if (left) a->check = L"Faire de même pour les suivants";
+            auto info = [](u64 s, u32 t) { return fmtSize(s) + (t ? trf(L", modifié le {}", {fmtDate(t)}) : L""); }; auto a = makeAsk(trf(L"{} existe déjà", {q(prettyName(leafOf(to)))}), trf(L"À remplacer : {}\nNouveau : {}", {info(old.size, old.mtime), info(e.size, e.mtime)}), {tr(L"Remplacer"), tr(L"Garder les deux"), tr(L"Ignorer"), tr(L"Arrêter")}); if (left) a->check = tr(L"Faire de même pour les suivants");
             bool all = false; int b = askWait(a, nullptr, &all); if (b < 0) { j.cancel = true; throw stopped(); } p = b == 0 ? REPLACE : b == 1 ? BOTH : SKIP; if (all) policy = p;
         }
         if (p == SKIP) return false; if (p == BOTH) to = freeName(to); else replace = true; return true;
@@ -160,7 +160,7 @@ struct Runner {
 void finish(std::shared_ptr<Job> j, bool ok) {  // thread d'interface
     std::unordered_set<wstring> dirs; if (j->op != Op::Copy) for (auto& s : j->src) dirs.insert(parentOf(s)); vector<wstring> names; if (j->op != Op::Erase && j->exact.empty()) for (auto& s : j->src) names.push_back(leafOf(s));
     for (auto& d : dirs) if (isRemote(d)) showIn(d, {}); if (j->exact.empty() && !j->dst.empty()) showIn(j->dst, names);
-    const size_t errs = j->errors(); if (!errs) std::erase(jobs, j); Win* w = frontWin(); if (w && ok && !errs && j->exact.empty() && nowMs() - j->born > 1500) toast(*w, j->title + L" : terminé"); if (j->after) j->after(ok && !errs); invalidateAll();
+    const size_t errs = j->errors(); if (!errs) std::erase(jobs, j); Win* w = frontWin(); if (w && ok && !errs && j->exact.empty() && nowMs() - j->born > 1500) toast(*w, trf(L"{} : terminé", {j->title})); if (j->after) j->after(ok && !errs); invalidateAll();
 }
 void start(std::shared_ptr<Job> j) {
     jobs.push_back(j); invalidateAll(); std::thread([j] {
@@ -177,44 +177,48 @@ void showIn(const wstring& dir, const vector<wstring>& names, bool rename) {
         if (t->list.offline || !t->loaded) continue; bool sub = false; for (auto& [k, s] : t->subs) sub |= same(s.path, dir); bool here = same(t->path, dir); if (!here && !sub) continue;
         if (here && !names.empty() && w.get() == f && &p.tab() == t.get()) { while (rename && clearStep(*t)) {} t->wantSelect = names; t->wantRename = rename; } refresh(*t); } });
 }
+bool zipLocked(Win& w, const wstring& p) { if (!isZip(p)) return false; toast(w, tr(L"Une archive .zip s'ouvre en lecture seule : copiez son contenu ailleurs pour le modifier"), true); return true; }
 void runOp(Win& w, Op op, vector<wstring> src, const wstring& dst) {
+    if (zipLocked(w, dst) || ((op == Op::Recycle || op == Op::Erase) && std::any_of(src.begin(), src.end(), [&](auto& s) { return zipLocked(w, s); }))) return;
+    if (op == Op::Move && std::any_of(src.begin(), src.end(), [](auto& s) { return isZip(s); })) op = Op::Copy;  // l'archive reste intacte
     vector<wstring> away, here_; for (auto& s : src) (isRemote(s) ? away : here_).push_back(s); if (away.empty() && !isRemote(dst)) { fileOp(w.h, op, src, dst); return; }
     std::map<wstring, vector<wstring>> by; for (auto& s : src) by[remoteRoot(s)].push_back(s);
     if (op == Op::Recycle || op == Op::Erase) {
-        if (!here_.empty()) fileOp(w.h, op, here_); auto a = makeAsk(L"Supprimer " + (away.size() == 1 ? L"« " + prettyName(leafOf(away[0])) + L" »" : plural(away.size(), L"élément", L"éléments")) + L" du serveur ?", L"Un serveur n'a pas de corbeille : la suppression est définitive.", {L"Supprimer", L"Annuler"}, true);
-        a->done = [by](int b, const wstring&, bool) { if (!b) for (auto& [root, v] : by) if (!root.empty()) { auto j = std::make_shared<Job>(); j->op = Op::Erase; j->src = v; j->title = L"Suppression sur " + siteName(root); start(j); } }; ask(a); return;
+        if (!here_.empty()) fileOp(w.h, op, here_); auto a = makeAsk(trf(L"Supprimer {} du serveur ?", {away.size() == 1 ? q(prettyName(leafOf(away[0]))) : plural(away.size(), L"élément", L"éléments")}), tr(L"Un serveur n'a pas de corbeille : la suppression est définitive."), {tr(L"Supprimer"), tr(L"Annuler")}, true);
+        a->done = [by](int b, const wstring&, bool) { if (!b) for (auto& [root, v] : by) if (!root.empty()) { auto j = std::make_shared<Job>(); j->op = Op::Erase; j->src = v; j->title = trf(L"Suppression sur {}", {siteName(root)}); start(j); } }; ask(a); return;
     }
-    for (auto& [root, v] : by) { auto j = std::make_shared<Job>(); j->op = op; j->src = v; j->dst = dst; j->title = !isRemote(dst) ? L"Téléchargement depuis " + siteName(root) : root == remoteRoot(dst) ? (op == Op::Move ? L"Déplacement sur " : L"Copie sur ") + siteName(root) : L"Envoi vers " + siteName(dst); start(j); }
+    for (auto& [root, v] : by) { auto j = std::make_shared<Job>(); j->op = op; j->src = v; j->dst = dst; j->title = isZip(root) ? trf(L"Extraction de {}", {siteName(root)}) : !isRemote(dst) ? trf(L"Téléchargement depuis {}", {siteName(root)}) : root == remoteRoot(dst) ? trf(op == Op::Move ? L"Déplacement sur {}" : L"Copie sur {}", {siteName(root)}) : trf(L"Envoi vers {}", {siteName(dst)}); start(j); }
 }
 // Petites opérations : un thread, une connexion de la réserve, et un message si cela échoue.
 static void quick(const wstring& what, std::function<void()> f) {
-    std::thread([=] { try { f(); } catch (RemoteError& e) { if (!e.canceled) onUi([=] { if (Win* w = frontWin()) toast(*w, what + L" : " + e.text, true); }); } catch (std::exception&) {} }).detach();
+    std::thread([=] { try { f(); } catch (RemoteError& e) { if (!e.canceled) onUi([=] { if (Win* w = frontWin()) toast(*w, what + (english() ? L": " : L" : ") + tr(e.text.c_str()), true); }); } catch (std::exception&) {} }).detach();
 }
-void remoteRename(Win&, const wstring& from, const wstring& name) {
-    quick(L"Renommage impossible", [=] {
+void remoteRename(Win& w, const wstring& from, const wstring& name) {
+    if (zipLocked(w, from)) return;
+    quick(tr(L"Renommage impossible"), [=] {
         wstring to = joinPath(parentOf(from), name); withConn(from, [&](Conn& c) { RItem x; bool sameCase = isRemote(from) && from[0] == L's' && foldWide(from) == foldWide(to); if (!sameCase && c.stat(serverPath(to), x, false)) throw RemoteError{L"ce nom existe déjà"}; c.rename(serverPath(from), serverPath(to)); });
         onUi([=] { showIn(parentOf(from), {name}); }); });
 }
-void remoteBatch(Win&, vector<std::pair<wstring, wstring>> v) {
-    if (v.empty()) return; quick(L"Renommage impossible", [=] {
+void remoteBatch(Win& w, vector<std::pair<wstring, wstring>> v) {
+    if (v.empty() || zipLocked(w, v[0].first)) return; quick(tr(L"Renommage impossible"), [=] {
         int done = 0, fail = 0; vector<wstring> names; withConn(v[0].first, [&](Conn& c) {  // deux passes, comme en local
             vector<size_t> step; auto tmp = [&](size_t i) { return joinServer(serverPath(parentOf(v[i].first)), "~filo" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(i)); }; RItem x;
             for (size_t i = 0; i < v.size(); i++) try { c.rename(serverPath(v[i].first), tmp(i)); step.push_back(i); } catch (RemoteError& e) { if (e.lost) throw; fail++; }
             for (size_t i : step) { string to = serverPath(joinPath(parentOf(v[i].first), v[i].second)); try { if (c.stat(to, x, false)) throw RemoteError{L"existe"}; c.rename(tmp(i), to); names.push_back(v[i].second); done++; } catch (RemoteError& e) { if (e.lost) throw; fail++; c.rename(tmp(i), serverPath(v[i].first)); } } });
-        onUi([=] { std::unordered_set<wstring> d; for (auto& [p, n] : v) if (d.insert(parentOf(p)).second) showIn(parentOf(p), names); if (Win* w = frontWin()) toast(*w, std::to_wstring(done) + L" élément(s) renommé(s)" + (fail ? L", " + std::to_wstring(fail) + L" échec(s)" : L""), fail > 0); }); });
+        onUi([=] { std::unordered_set<wstring> d; for (auto& [p, n] : v) if (d.insert(parentOf(p)).second) showIn(parentOf(p), names); if (Win* w = frontWin()) toast(*w, trf(L"{} élément(s) renommé(s)", {std::to_wstring(done)}) + (fail ? trf(L", {} échec(s)", {std::to_wstring(fail)}) : L""), fail > 0); }); });
 }
 void remoteCreate(Win&, const wstring& dir, const wstring& name, bool folder) {
-    quick(L"Création impossible", [=] {
+    quick(tr(L"Création impossible"), [=] {
         wstring n = name; withConn(dir, [&](Conn& c) { std::unordered_set<wstring> have; for (auto& i : c.list(serverPath(dir))) have.insert(foldWide(nameFromServer(i.name))); for (int i = 2; have.count(foldWide(n)); i++) n = Runner::numbered(name, i); string p = serverPath(joinPath(dir, n)); if (folder) c.mkdir(p); else c.put(p, [](char*, size_t) -> size_t { return 0; }, nullptr); });
         onUi([=] { showIn(dir, {n}, true); }); });
 }
 wstring modeText(u16 m) { wstring s; for (int i = 8; i >= 0; i--) s += m >> i & 1 ? L"xwr"[i % 3] : L'-'; return s; }
 void remoteMode(Win&, const wstring& path, u16 mode) {
-    wchar_t b[16]; swprintf_s(b, L"%03o", mode); auto a = makeAsk(L"Droits de « " + prettyName(leafOf(path)) + L" »", mode ? L"Actuellement " + modeText(mode) + L" : propriétaire, groupe, autres (4 lire, 2 écrire, 1 exécuter)." : L"Ce serveur n'indique pas les droits actuels.", {L"Appliquer", L"Annuler"}); a->hasEdit = true; a->label = L"Droits, en octal"; a->edit.set(mode ? b : L"644", true);
-    a->done = [=](int r, const wstring& t, bool) { if (r) return; if (t.size() < 3 || t.size() > 4 || t.find_first_not_of(L"01234567") != wstring::npos) { if (Win* w = frontWin()) toast(*w, L"Droits attendus en octal, par exemple 644 ou 755", true); return; } u32 m = wcstoul(t.c_str(), nullptr, 8); quick(L"Droits inchangés", [=] { withConn(path, [&](Conn& c) { c.chmod(serverPath(path), m); }); onUi([=] { showIn(parentOf(path), {leafOf(path)}); }); }); }; ask(a);
+    wchar_t b[16]; swprintf_s(b, L"%03o", mode); auto a = makeAsk(trf(L"Droits de {}", {q(prettyName(leafOf(path)))}), mode ? trf(L"Actuellement {} : propriétaire, groupe, autres (4 lire, 2 écrire, 1 exécuter).", {modeText(mode)}) : wstring(tr(L"Ce serveur n'indique pas les droits actuels.")), {tr(L"Appliquer"), tr(L"Annuler")}); a->hasEdit = true; a->label = tr(L"Droits, en octal"); a->edit.set(mode ? b : L"644", true);
+    a->done = [=](int r, const wstring& t, bool) { if (r) return; if (t.size() < 3 || t.size() > 4 || t.find_first_not_of(L"01234567") != wstring::npos) { if (Win* w = frontWin()) toast(*w, tr(L"Droits attendus en octal, par exemple 644 ou 755"), true); return; } u32 m = wcstoul(t.c_str(), nullptr, 8); quick(tr(L"Droits inchangés"), [=] { withConn(path, [&](Conn& c) { c.chmod(serverPath(path), m); }); onUi([=] { showIn(parentOf(path), {leafOf(path)}); }); }); }; ask(a);
 }
 void remoteTerminal(Win& w, const wstring& path) {
-    Address a; if (!addressOf(path, a) || a.proto != Proto::Sftp) { toast(w, L"Le terminal demande une connexion SFTP", true); return; } auto* s = siteOf(path); wstring host = a.host[0] == L'[' ? a.host.substr(1, a.host.size() - 2) : a.host, args = L"-t"; if (a.port) args += L" -p " + std::to_wstring(a.port); if (!a.user.empty()) args += L" -l \"" + a.user + L"\""; if (s && !s->key.empty()) args += L" -i \"" + s->key + L"\""; args += L" -- " + host;
+    Address a; if (!addressOf(path, a) || a.proto != Proto::Sftp) { toast(w, tr(L"Le terminal demande une connexion SFTP"), true); return; } auto* s = siteOf(path); wstring host = a.host[0] == L'[' ? a.host.substr(1, a.host.size() - 2) : a.host, args = L"-t"; if (a.port) args += L" -p " + std::to_wstring(a.port); if (!a.user.empty()) args += L" -l \"" + a.user + L"\""; if (s && !s->key.empty()) args += L" -i \"" + s->key + L"\""; args += L" -- " + host;
     wstring dir = toWide(serverPath(path)); if (path.find(L"\\~") == wstring::npos && dir != L"/" && std::all_of(dir.begin(), dir.end(), [](wchar_t c) { return iswalnum(c) || wcschr(L"/._-+@ ", c); })) args += L" \"cd '" + dir + L"' && exec $SHELL -l\"";  // seulement un nom sans caractère spécial : il part dans une ligne de commande
     if ((INT_PTR)ShellExecuteW(nullptr, L"open", L"wt.exe", (L"ssh " + args).c_str(), nullptr, SW_SHOWNORMAL) <= 32) ShellExecuteW(nullptr, L"open", L"ssh.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
 }
@@ -239,13 +243,13 @@ void sendBack(std::shared_ptr<Edit> e) {
     try {
         if (!stamp(e->local, ls, lt)) throw RemoteError{L"copie locale introuvable"};
         for (int k = 0; !ok; k++) try { withConn(e->remote, [&](Conn& c) {
-            const string p = serverPath(e->remote); RItem now, old; bool there = c.stat(p, now); if (!there || now.size != e->rsize || now.mtime != e->rtime) { auto a = makeAsk(L"« " + name + L" » a changé sur le serveur", there ? L"Il a été modifié depuis que vous l'avez ouvert. Votre version le remplacera." : L"Il n'y est plus. Votre version le recréera.", {L"Envoyer ma version", L"Ne pas envoyer"}); if (askWait(a)) throw RemoteError{L"non envoyé", false, true}; }
+            const string p = serverPath(e->remote); RItem now, old; bool there = c.stat(p, now); if (!there || now.size != e->rsize || now.mtime != e->rtime) { auto a = makeAsk(trf(L"{} a changé sur le serveur", {q(name)}), tr(there ? L"Il a été modifié depuis que vous l'avez ouvert. Votre version le remplacera." : L"Il n'y est plus. Votre version le recréera."), {tr(L"Envoyer ma version"), tr(L"Ne pas envoyer")}); if (askWait(a)) throw RemoteError{L"non envoyé", false, true}; }
             if (there) c.stat(p, old, false); Handle h(CreateFileW(longPath(e->local).c_str(), GENERIC_READ, 7, nullptr, OPEN_EXISTING, 0, nullptr)); if (!h) throw RemoteError{lastErrorText(GetLastError())};
             c.put(p, [&](char* b, size_t n) -> size_t { DWORD g = 0; if (!ReadFile(h.h, b, (DWORD)n, &g, nullptr)) throw RemoteError{lastErrorText(GetLastError())}; return g; }, there ? &old : nullptr); if (c.stat(p, now)) { std::lock_guard g(em); e->rsize = now.size; e->rtime = now.mtime; } }); ok = true; }
         catch (RemoteError& x) { if (!x.lost || x.canceled || k) throw; }
-    } catch (RemoteError& x) { err = x.canceled ? L"" : x.text; }
+    } catch (RemoteError& x) { err = x.canceled ? L"" : wstring(tr(x.text.c_str())); }
     { std::lock_guard g(em); e->busy = false; if (ok) e->lsize = ls, e->ltime = lt, e->dirty = false; else e->badTime = lt; }
-    onUi([=] { Win* w = frontWin(); if (ok) showIn(parentOf(e->remote), {}); if (w && (ok || !err.empty())) toast(*w, ok ? L"« " + name + L" » envoyé sur " + who : L"« " + name + L" » n'a pas été envoyé : " + err + L". Enregistrez-le à nouveau pour réessayer.", !ok); });
+    onUi([=] { Win* w = frontWin(); if (ok) showIn(parentOf(e->remote), {}); if (w && (ok || !err.empty())) toast(*w, ok ? trf(L"{} envoyé sur {}", {q(name), who}) : trf(L"{} n'a pas été envoyé : {}. Enregistrez-le à nouveau pour réessayer.", {q(name), err}), !ok); });
 }
 void watchEdits() {
     for (;; Sleep(700)) {
@@ -264,15 +268,17 @@ void openLocal(const wstring& p, const wstring& host) {
     const bool editor = run.find(L"code") != wstring::npos || run.find(L"notepad") != wstring::npos || run.find(L"sublime") != wstring::npos;
     if (!has || (script.count(ext) && !editor) || interp.count(run)) { if (has || !AssocIsDangerous(ext.c_str())) { wchar_t d[MAX_PATH]; GetSystemDirectoryW(d, MAX_PATH); ShellExecuteW(w->h, L"open", (wstring(d) + L"\\notepad.exe").c_str(), (L"\"" + p + L"\"").c_str(), nullptr, SW_SHOWNORMAL); return; } }
     if (!AssocIsDangerous(ext.c_str())) { openPath(w->h, p); return; }
-    auto a = makeAsk(L"Ouvrir « " + leafOf(p) + L" » ?", L"Ce type de fichier peut exécuter un programme sur ce PC. Il vient de " + host + L".", {L"Ouvrir", L"Annuler"}, true); a->done = [p](int b, const wstring&, bool) { if (Win* w = frontWin(); w && !b) openPath(w->h, p); }; ask(a);
+    auto a = makeAsk(trf(L"Ouvrir {} ?", {q(leafOf(p))}), trf(L"Ce type de fichier peut exécuter un programme sur ce PC. Il vient de {}.", {host}), {tr(L"Ouvrir"), tr(L"Annuler")}, true); a->done = [p](int b, const wstring&, bool) { if (Win* w = frontWin(); w && !b) openPath(w->h, p); }; ask(a);
 }
 }
 void remoteOpen(Win& w, const wstring& path) {
     wchar_t id[24]; swprintf_s(id, L"%016llx", hashStr(path)); wstring dir = appDataDir(true) + L"\\distant"; CreateDirectoryW(dir.c_str(), nullptr); dir += L"\\"; dir += id; CreateDirectoryW(dir.c_str(), nullptr); wstring local = joinPath(dir, safeLocalName(leafOf(path))); const wstring host = siteName(path);
     { std::lock_guard g(em); for (auto& e : edits) if (e->remote == path) { u64 s, t; if (e->busy || (stamp(local, s, t) && (s != e->lsize || t != e->ltime))) { w.deferred.push_back([=] { openLocal(local, host); }); return; } } }  // modifications pas encore envoyées : on les garde
-    for (auto& j : jobs) if (j->exact == local && !j->over) return; auto j = std::make_shared<Job>(); j->src = {path}; j->exact = local; j->title = L"Ouverture de « " + prettyName(leafOf(path)) + L" »";
-    j->after = [=](bool ok) { if (!ok) return; quick(L"Ouverture impossible", [=] {
-        markFromWeb(local); RItem i; withConn(path, [&](Conn& c) { c.stat(serverPath(path), i); }); { std::lock_guard g(em); std::erase_if(edits, [&](auto& e) { return e->remote == path; }); auto e = std::make_shared<Edit>(); e->remote = path; e->local = local; e->rsize = i.size; e->rtime = i.mtime; stamp(local, e->lsize, e->ltime); edits.push_back(e); if (!watching) watching = true, std::thread(watchEdits).detach(); }
+    for (auto& j : jobs) if (j->exact == local && !j->over) return; auto j = std::make_shared<Job>(); j->src = {path}; j->exact = local; j->title = trf(L"Ouverture de {}", {q(prettyName(leafOf(path)))});
+    j->after = [=](bool ok) { if (!ok) return; quick(tr(L"Ouverture impossible"), [=] {
+        markFromWeb(local); if (extOf(local) == L"zip") { onUi([=] { if (Win* w = frontWin()) navigate(w->tab(), zipPath(local)); }); return; }  // une archive s'ouvre dans Filo
+        if (isZip(path)) { onUi([=] { openLocal(local, host); }); return; }  // rien à renvoyer
+        RItem i; withConn(path, [&](Conn& c) { c.stat(serverPath(path), i); }); { std::lock_guard g(em); std::erase_if(edits, [&](auto& e) { return e->remote == path; }); auto e = std::make_shared<Edit>(); e->remote = path; e->local = local; e->rsize = i.size; e->rtime = i.mtime; stamp(local, e->lsize, e->ltime); edits.push_back(e); if (!watching) watching = true, std::thread(watchEdits).detach(); }
         onUi([=] { openLocal(local, host); }); }); };
     start(j);
 }
@@ -280,8 +286,8 @@ void remoteOpen(Win& w, const wstring& path) {
 // ================================================================ suivi
 static bool shown(const Job& j) { return nowMs() - j.born > 400 || j.over; }
 bool serversBusy(wstring& why) {
-    size_t n = 0; for (auto& j : jobs) n += !j->over; if (n) { why = plural(n, L"transfert est", L"transferts sont") + L" en cours."; return true; }
-    std::lock_guard g(em); for (auto& e : edits) if (e->busy || e->dirty) { why = L"« " + prettyName(leafOf(e->remote)) + L" » n'a pas encore été envoyé sur le serveur."; return true; } return false;
+    size_t n = 0; for (auto& j : jobs) n += !j->over; if (n) { why = plural(n, L"transfert est en cours.", L"transferts sont en cours."); return true; }
+    std::lock_guard g(em); for (auto& e : edits) if (e->busy || e->dirty) { why = trf(L"{} n'a pas encore été envoyé sur le serveur.", {q(prettyName(leafOf(e->remote)))}); return true; } return false;
 }
 void serversExit() {
     for (auto& j : jobs) j->cancel = true; const double t0 = nowMs();  // le temps de retirer les fichiers incomplets
@@ -299,10 +305,10 @@ void drawTransfers(Win& w, Rect r) {
     gfx.fill(r, th.side, 8); gfx.stroke(r, th.line, 8); r = r.inset(12, 4); int more = -4; for (auto& j : jobs) more += shown(*j); int k = 0;
     for (auto& j : jobs) {
         if (!shown(*j)) continue; if (++k > 4) break; Rect x = r.cutT(LINE); wstring now; size_t errs; { std::lock_guard g(j->m); now = j->now; errs = j->errs.size(); } const bool over = j->over; const u64 d = j->done, t = j->total; const int n = j->n, files = j->files;
-        Rect c = x.cutR(26); c = {c.x, c.y + 5, 24, 24}; if (ui->button(uid(j.get(), 1), c, IC_CLOSE)) w.deferred.push_back([j] { if (j->over) std::erase(jobs, j); else j->cancel = true; invalidateAll(); }); ui->tooltip(c, over ? L"Fermer" : L"Arrêter"); x.cutR(8);
-        if (over) { Rect b = x.cutR(88).inset(0, 4); if (ui->button(uid(j.get(), 2), b, nullptr, L"Détails")) w.deferred.push_back([j] { wstring s; { std::lock_guard g(j->m); for (size_t i = 0; i < j->errs.size() && i < 12; i++) s += (i ? L"\n" : L"") + j->errs[i]; if (j->errs.size() > 12) s += L"\net " + std::to_wstring(j->errs.size() - 12) + L" autres."; } auto a = makeAsk(j->title, s, {L"Fermer"}); a->done = [j](int, const wstring&, bool) { std::erase(jobs, j); }; ask(a); }); x.cutR(10);
+        Rect c = x.cutR(26); c = {c.x, c.y + 5, 24, 24}; if (ui->button(uid(j.get(), 1), c, IC_CLOSE)) w.deferred.push_back([j] { if (j->over) std::erase(jobs, j); else j->cancel = true; invalidateAll(); }); ui->tooltip(c, over ? tr(L"Fermer") : tr(L"Arrêter")); x.cutR(8);
+        if (over) { Rect b = x.cutR(88).inset(0, 4); if (ui->button(uid(j.get(), 2), b, nullptr, tr(L"Détails"))) w.deferred.push_back([j] { wstring s; { std::lock_guard g(j->m); for (size_t i = 0; i < j->errs.size() && i < 12; i++) s += (i ? L"\n" : L"") + j->errs[i]; if (j->errs.size() > 12) s += L"\n" + trf(L"et {} autres.", {std::to_wstring(j->errs.size() - 12)}); } auto a = makeAsk(j->title, s, {tr(L"Fermer")}); a->done = [j](int, const wstring&, bool) { std::erase(jobs, j); }; ask(a); }); x.cutR(10);
             gfx.text(x.cutL(22), IC_INFO, F_ICON_S, th.danger); float tw = gfx.text(x, j->title, F_UI, th.text); x.cutL(tw + 12); gfx.text(x, plural(errs, L"élément n'a pas été traité", L"éléments n'ont pas été traités"), F_SMALL, th.danger); continue; }
-        wstring info = j->cancel ? L"Arrêt..." : j->op == Op::Erase ? (n ? plural(n, L"supprimé", L"supprimés") : L"") : (files > 1 ? fmtCount(std::min(n + 1, files)) + L" / " + fmtCount(files) + L"   " : L"") + (t ? fmtSize(std::min(d, t)) + L" sur " + fmtSize(t) : L"");
+        wstring info = j->cancel ? tr(L"Arrêt...") : j->op == Op::Erase ? (n ? plural(n, L"supprimé", L"supprimés") : L"") : (files > 1 ? fmtCount(std::min(n + 1, files)) + L" / " + fmtCount(files) + L"   " : L"") + (t ? fmtSize(std::min(d, t)) + tr(L" sur ") + fmtSize(t) : L"");
         if (!j->cancel && t && j->speed > 1) { double s = (t - std::min(d, t)) / j->speed; info += L"   " + fmtSize((u64)j->speed) + L"/s" + (s > 5 && s < 86400 ? L", " + (s < 60 ? std::to_wstring((int)s) + L" s" : s < 3600 ? std::to_wstring((int)(s / 60) + 1) + L" min" : std::to_wstring((int)(s / 3600)) + L" h") : L""); }
         if (k == 4 && more > 0) info += L"   (+" + std::to_wstring(more) + L")"; if (x.w > 420) { Rect i = x.cutR(std::min(gfx.width(info, F_SMALL) + 6, x.w * .42f)); gfx.text(i, info, F_SMALL, th.dim, A_RIGHT); x.cutR(12); }
         if (j->op != Op::Erase) { Rect g = x.cutR(std::min(180.f, x.w * .35f)); x.cutR(12); g.y += LINE / 2 - 2; g.h = 4; gfx.fill(g, mix(th.bg, th.text, .16f), 2); if (t) g.w = std::max(4.f, g.w * (float)std::min(1.0, (double)d / t)), gfx.fill(g, th.accent, 2); }

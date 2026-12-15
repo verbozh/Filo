@@ -41,7 +41,7 @@ wstring rootOf(const Address& a) {
 static bool validHost(const wstring& h) { if (h.empty() || h.size() > 253 || h[0] == L'-') return false; for (wchar_t c : h) if (!(iswalnum(c) || wcschr(L".-_:[]", c))) return false; return true; }
 static bool validUser(const wstring& u) { if (!u.empty() && u[0] == L'-') return false; for (wchar_t c : u) if (c < 32 || c == L'"' || c == L'/') return false; return u.size() < 200; }
 bool addressOf(const wstring& path, Address& a) {
-    size_t s = remoteScheme(path); if (!s) return false;
+    size_t s = remoteScheme(path); if (!s || isZip(path)) return false;
     a = {}; a.proto = path[0] == L's' ? Proto::Sftp : path[3] == L's' ? Proto::Ftps : Proto::Ftp; wstring h = remoteRoot(path).substr(s);
     if (size_t at = h.rfind(L'@'); at != wstring::npos) { a.user = h.substr(0, at); h = h.substr(at + 1); for (auto& c : a.user) if (c == BSL) c = L'\\'; }
     size_t c = h.rfind(L':'), k = h.rfind(L']');
@@ -72,7 +72,7 @@ bool fromUrl(const wstring& url, wstring& path, wstring& password) {
     while (!clean.empty() && clean.back() == L'\\') clean.pop_back();
     path = rootOf(a) + clean; return true;
 }
-wstring toUrl(const wstring& p) { if (!isRemote(p)) return p; wstring o = p; for (auto& c : o) if (c == L'\\') c = L'/'; return prettyName(o); }
+wstring toUrl(const wstring& p) { if (!isRemote(p)) return p; if (isZip(p)) return zipFile(p) + prettyName(p.substr(remoteRoot(p).size())); wstring o = p; for (auto& c : o) if (c == L'\\') c = L'/'; return prettyName(o); }
 string serverPath(const wstring& p) {
     wstring r = p.substr(remoteRoot(p).size()); if (r.empty()) return "/";
     string o; for (size_t i = 1;;) { size_t e = r.find(L'\\', i); o += "/" + nameToServer(r.substr(i, e == wstring::npos ? e : e - i)); if (e == wstring::npos) return o; i = e + 1; }

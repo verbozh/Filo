@@ -2,7 +2,8 @@
 
 | Fichier | Rôle |
 |---|---|
-| `src/util` | UTF-8/16, repli majuscules et accents, pool de threads, formats français |
+| `src/util` | UTF-8/16, repli majuscules et accents, pool de threads, formats des tailles et des dates |
+| `src/lang` | table des traductions anglaises |
 | `src/index` | volumes en mémoire, cache disque, suivi du journal NTFS |
 | `src/scan` | premier scan : parcours parallèle ou lecture de la MFT |
 | `src/watch` | lecteurs réseau : scan, notifications, reprise après coupure |
@@ -12,6 +13,7 @@
 | `src/shell` | Windows : dossiers, icônes, opérations, presse-papiers, glisser-déposer |
 | `src/remote` | serveurs : adresses, noms, réponses FTP |
 | `src/sftp`, `src/ftp` | une connexion SFTP, une connexion FTP ou FTPS |
+| `src/zip` | une archive .zip lue comme un serveur en lecture seule |
 | `src/servers` | serveurs enregistrés, réserve de connexions, mots de passe, questions |
 | `src/transfers` | transferts, opérations et modification de fichiers distants |
 | `src/app` | état, navigation, commandes, palette, session |
@@ -74,6 +76,18 @@ Pièges déjà rencontrés :
 - Le serveur OpenSSH de Windows présente une jonction comme un dossier : sans `Conn::junction`, supprimer le dossier qui la contient viderait sa cible. En FTP, `strict` relit la liste avec `LIST` pour la même raison.
 - Un nom distant peut contenir `\`, `:` ou des octets hors UTF-8. `nameFromServer` les garde dans des caractères privés, `safeLocalName` les remplace avant d'écrire sur le disque.
 - Sur un serveur, la casse compte : comparer avec `same` et `keyOf`, pas avec `foldWide`.
+
+## Archives .zip
+
+Une archive passe par le même chemin qu'un serveur : `zip:\\` suivi du chemin de l'archive, dont les `\` sont remplacés par U+F05C (`zipPath`, `zipFile`). `ZipConn` lit le répertoire central une fois, le garde en mémoire tant que la taille et la date de l'archive ne changent pas, et décompresse à la volée. Aucun fichier n'est tenu ouvert entre deux opérations.
+
+Les noms contenant `..` ou un chemin absolu sont ramenés à l'intérieur de l'archive. Pour vérifier une archive sans interface : `filo-bench.exe zip archive.zip [dossier]`.
+
+## Langue
+
+Le texte est écrit en français dans le code. `tr(L"…")` renvoie la traduction anglaise si la langue de Windows n'est pas le français, `trf` remplace des `{}` dans l'ordre. `FILO_LANG=en` ou `fr` force la langue.
+
+Ne pas passer par `tr` un texte comparé ou enregistré (`options.txt`, session). Une traduction s'ajoute dans la table de `src/lang.cpp` ; `filo-bench test` signale tout texte de `tr`, `trf` ou `plural` qui n'y est pas.
 
 ## Interface
 

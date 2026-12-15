@@ -176,16 +176,16 @@ bool readMft(wchar_t letter, const std::function<bool(Batch&)>& sink, wstring& e
     wchar_t dev[] = {'\\', '\\', '.', '\\', letter, ':', 0}; DWORD n;
     auto open = [&] { return CreateFileW(dev, GENERIC_READ, 7, nullptr, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING, nullptr); };
     Handle h(open());
-    if (!h) { err = L"Volume inaccessible : " + lastErrorText(GetLastError()); return false; }
+    if (!h) { err = trf(L"Volume inaccessible : {}", {lastErrorText(GetLastError())}); return false; }
     NTFS_VOLUME_DATA_BUFFER nv;
-    if (!DeviceIoControl(h.h, FSCTL_GET_NTFS_VOLUME_DATA, nullptr, 0, &nv, sizeof nv, &n, nullptr)) { err = L"Ce volume n'est pas au format NTFS."; return false; }
+    if (!DeviceIoControl(h.h, FSCTL_GET_NTFS_VOLUME_DATA, nullptr, 0, &nv, sizeof nv, &n, nullptr)) { err = tr(L"Ce volume n'est pas au format NTFS."); return false; }
     const u32 RS = nv.BytesPerFileRecordSegment, SEC = nv.BytesPerSector; const u64 CL = nv.BytesPerCluster;
     auto alloc = [](size_t s) { return std::unique_ptr<char, void (*)(char*)>((char*)VirtualAlloc(nullptr, s, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE), [](char* p) { VirtualFree(p, 0, MEM_RELEASE); }); };
 
     // 1) l'enregistrement 0 décrit où se trouve la MFT elle-même
     vector<Run> runs; u64 mftSize = nv.MftValidDataLength.QuadPart;
     auto head = alloc(65536);
-    if (!readAt(h.h, nv.MftStartLcn.QuadPart * CL, head.get(), 65536) || !fixup(head.get(), RS, SEC)) { err = L"MFT illisible."; return false; }
+    if (!readAt(h.h, nv.MftStartLcn.QuadPart * CL, head.get(), 65536) || !fixup(head.get(), RS, SEC)) { err = tr(L"MFT illisible."); return false; }
     u64 listed = 0;
     eachAttr(head.get(), RS, [&](AttrHead* a) { if (a->type == 0x80 && a->nonRes && !a->nameLen) { decodeRuns((AttrNon*)a, runs); } });
     for (auto& r : runs) listed += r.len * CL;
@@ -197,7 +197,7 @@ bool readMft(wchar_t letter, const std::function<bool(Batch&)>& sink, wstring& e
             u64 v = rp->StartingVcn.QuadPart;
             for (DWORD i = 0; i < rp->ExtentCount; i++) { runs.push_back({v, (u64)rp->Extents[i].Lcn.QuadPart, (u64)rp->Extents[i].NextVcn.QuadPart - v}); v = rp->Extents[i].NextVcn.QuadPart; }
         }
-        if (runs.empty()) { err = L"Extensions de la MFT illisibles."; return false; }
+        if (runs.empty()) { err = tr(L"Extensions de la MFT illisibles."); return false; }
     }
 
     // 2) lecture et analyse en parallèle, par blocs de 4 Mo
@@ -236,10 +236,10 @@ bool readMft(wchar_t letter, const std::function<bool(Batch&)>& sink, wstring& e
     };
     vector<std::thread> ts; for (int i = 0; i < std::min(8, cpuCount()); i++) ts.emplace_back(work);
     for (auto& t : ts) t.join();
-    if (bad) { err = L"Erreur de lecture du disque."; return false; }
+    if (bad) { err = tr(L"Erreur de lecture du disque."); return false; }
     for (auto& b : batches) {
         for (auto& r : b.recs) { r.size = isDir[r.id] ? 0 : size[r.id]; r.mtime = mtime[r.id]; r.attr = (attrFromWin(attrs[r.id]) & ~A_DIR) | (isDir[r.id] ? A_DIR : 0); }
-        if (!b.recs.empty() && !sink(b)) { err = L"Connexion perdue."; return false; }
+        if (!b.recs.empty() && !sink(b)) { err = tr(L"Connexion perdue."); return false; }
         b = {};
     }
     return true;
@@ -273,11 +273,11 @@ bool mftFromHelper(HWND owner, wchar_t letter, vector<Batch>& out, wstring& err)
     if (!p) { err = lastErrorText(GetLastError()); return false; }
     GetModuleFileNameW(nullptr, exe, MAX_PATH * 4); swprintf_s(args, L"--mft %c %s", letter, name);
     SHELLEXECUTEINFOW si{sizeof si}; si.fMask = SEE_MASK_NOCLOSEPROCESS; si.hwnd = owner; si.lpVerb = L"runas"; si.lpFile = exe; si.lpParameters = args; si.nShow = SW_HIDE;
-    if (!ShellExecuteExW(&si)) { DWORD e = GetLastError(); err = e == ERROR_CANCELLED ? L"Élévation refusée." : lastErrorText(e); return false; }
+    if (!ShellExecuteExW(&si)) { DWORD e = GetLastError(); err = e == ERROR_CANCELLED ? tr(L"Élévation refusée.") : lastErrorText(e); return false; }
     Handle proc(si.hProcess), ev(CreateEventW(nullptr, TRUE, FALSE, nullptr)); OVERLAPPED ov{}; ov.hEvent = ev.h;
     if (!ConnectNamedPipe(p.h, &ov) && GetLastError() == ERROR_IO_PENDING) {
         HANDLE w[] = {ev.h, proc.h};
-        if (WaitForMultipleObjects(2, w, FALSE, 30000) != WAIT_OBJECT_0) { CancelIo(p.h); err = L"Le lecteur de MFT n'a pas répondu."; return false; }
+        if (WaitForMultipleObjects(2, w, FALSE, 30000) != WAIT_OBJECT_0) { CancelIo(p.h); err = tr(L"Le lecteur de MFT n'a pas répondu."); return false; }
     }
     auto get = [&](void* d, size_t n) {
         for (auto* c = (char*)d; n;) {
@@ -290,12 +290,12 @@ bool mftFromHelper(HWND owner, wchar_t letter, vector<Batch>& out, wstring& err)
     };
     for (;;) {
         WireHead w;
-        if (!get(&w, sizeof w) || w.magic != WIRE || w.recs > 50000000 || w.names > 1u << 30) { err = L"Flux MFT interrompu."; return false; }
+        if (!get(&w, sizeof w) || w.magic != WIRE || w.recs > 50000000 || w.names > 1u << 30) { err = tr(L"Flux MFT interrompu."); return false; }
         if (!w.recs) { string e(w.names, 0); get(e.data(), e.size()); err = toWide(e); return e.empty() && !out.empty(); }
         Batch b; b.recs.resize(w.recs); b.names.resize(w.names);
-        if (!get(b.recs.data(), w.recs * sizeof(Rec)) || !get(b.names.data(), w.names)) { err = L"Flux MFT interrompu."; return false; }
+        if (!get(b.recs.data(), w.recs * sizeof(Rec)) || !get(b.names.data(), w.names)) { err = tr(L"Flux MFT interrompu."); return false; }
         u64 sum = 0; for (auto& r : b.recs) sum += r.nameLen;
-        if (sum != w.names) { err = L"Flux MFT incohérent."; return false; }
+        if (sum != w.names) { err = tr(L"Flux MFT incohérent."); return false; }
         out.push_back(std::move(b));
     }
 }

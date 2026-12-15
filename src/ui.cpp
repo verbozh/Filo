@@ -87,7 +87,8 @@ bool UI::toggle(u64 id, Rect r, bool on) {
     gfx.fill({on ? b.r() - 17 : b.x + 3, b.y + 3, 14, 14}, on ? th.onAccent : th.dim, 7);
     return clicked(id, r);
 }
-float UI::keycaps(Rect r, wstring_view keys, bool sel, Align a, bool draw) {
+float UI::keycaps(Rect r, wstring_view keys0, bool sel, Align a, bool draw) {
+    const wstring kt = keysText(wstring(keys0)); wstring_view keys = kt;  // « Maj » -> « Shift » en anglais
     if (keys.empty()) return 0; vector<wstring_view> v;
     for (size_t i = 0;;) { size_t e = keys.find(L'|', i); v.push_back(keys.substr(i, e == keys.npos ? e : e - i)); if (e == keys.npos) break; i = e + 1; }
     float tot = -4; for (auto k : v) tot += gfx.width(k, F_SMALL) + 14;

@@ -157,6 +157,7 @@ static std::unordered_set<wstring> placeSet;
 void iconPlaces(const vector<Place>& v) { for (auto& p : v) placeSet.insert(p.path); }
 const Image* iconFor(const wstring& path, const wstring& ext, bool dir) {
     if (dir) {
+        if (isZip(path) && path.size() == remoteRoot(path).size()) return request(L"e|zip", L"x.zip", -1, nullptr);
         if (isRemote(path) && (path.size() == remoteRoot(path).size() || path.ends_with(L"\\~"))) return request(L"p|serveur", L"serveur", -3, nullptr);
         // comme dans l'Explorateur : les disques et dossiers personnels ont leur icône, la maison de Windows 11 représente l'accueil (« Ce PC » avant)
         if (path.empty()) { bool none = false; auto* i = request(L"p|home", L"shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", -2, &none); if (!none) return i; }
@@ -180,12 +181,12 @@ vector<Drive> listDrives(bool quick) {
         Drive d; d.path = wstring(1, (wchar_t)('A' + i)) + L":\\"; d.type = GetDriveTypeW(d.path.c_str()); wchar_t n[64] = {}; ULARGE_INTEGER a, t, f;
         if (d.type == DRIVE_REMOTE) {  // « dossier partagé (N:) », le chemin complet va dans l'infobulle
             wchar_t dev[] = {d.path[0], L':', 0}, unc[1024]; DWORD k = 1024; if (WNetGetConnectionW(dev, unc, &k) == NO_ERROR) d.full = unc;
-            d.label = (d.full.empty() ? wstring(L"Réseau") : leafOf(d.full)) + L" (" + dev + L")"; if (!quick && GetDiskFreeSpaceExW(d.path.c_str(), &a, &t, &f)) d.total = t.QuadPart, d.free = a.QuadPart;
+            d.label = (d.full.empty() ? wstring(tr(L"Réseau")) : leafOf(d.full)) + L" (" + dev + L")"; if (!quick && GetDiskFreeSpaceExW(d.path.c_str(), &a, &t, &f)) d.total = t.QuadPart, d.free = a.QuadPart;
             v.push_back(d); continue;
         }
         GetVolumeInformationW(d.path.c_str(), n, 64, nullptr, nullptr, nullptr, nullptr, 0);
         if (GetDiskFreeSpaceExW(d.path.c_str(), &a, &t, &f)) d.total = t.QuadPart, d.free = a.QuadPart;
-        d.label = (*n ? wstring(n) : d.type == DRIVE_REMOVABLE ? L"Amovible" : L"Disque local") + L" (" + d.path.substr(0, 2) + L")";
+        d.label = (*n ? wstring(n) : d.type == DRIVE_REMOVABLE ? tr(L"Amovible") : tr(L"Disque local")) + L" (" + d.path.substr(0, 2) + L")";
         v.push_back(d);
     }
     return v;
@@ -195,7 +196,7 @@ vector<Place> knownPlaces() {
         {&FOLDERID_Profile, L""}, {&FOLDERID_Desktop, L"Bureau"}, {&FOLDERID_Downloads, L"Téléchargements"}, {&FOLDERID_Documents, L"Documents"},
         {&FOLDERID_Pictures, L"Images"}, {&FOLDERID_Music, L"Musique"}, {&FOLDERID_Videos, L"Vidéos"}};
     vector<Place> v;
-    for (auto& k : K) { PWSTR p = nullptr; if (SUCCEEDED(SHGetKnownFolderPath(*k.id, 0, nullptr, &p)) && p) v.push_back({*k.n ? k.n : leafOf(p), p}); CoTaskMemFree(p); }
+    for (auto& k : K) { PWSTR p = nullptr; if (SUCCEEDED(SHGetKnownFolderPath(*k.id, 0, nullptr, &p)) && p) v.push_back({*k.n ? tr(k.n) : leafOf(p), p}); CoTaskMemFree(p); }
     for (auto* e : {L"OneDriveCommercial", L"OneDriveConsumer", L"OneDrive"}) {  // le compte réellement connecté, pas un ancien dossier
         wchar_t p[MAX_PATH * 2]; DWORD n = GetEnvironmentVariableW(e, p, MAX_PATH * 2); if (!n || n >= MAX_PATH * 2 || GetFileAttributesW(p) == INVALID_FILE_ATTRIBUTES) continue;
         if (std::none_of(v.begin(), v.end(), [&](auto& x) { return !lstrcmpiW(x.path.c_str(), p); })) v.push_back({leafOf(p), p});

@@ -64,11 +64,11 @@ static constexpr int VOL = 1000;  // lignes d'état de l'index, après les optio
 
 // État d'un disque dans l'index, en une phrase.
 static wstring volumeState(const VolStatus& s) {
-    if (s.net && s.state != VolState::Ready) return s.offline ? L"Serveur injoignable, nouvel essai toutes les 30 secondes" : s.scanning ? L"Premier scan en cours, " + fmtCount(s.progress) + L" éléments trouvés" : wstring(L"En attente du scan");
-    if (s.net) return fmtCount(s.count) + L" éléments" + (s.offline ? L", serveur injoignable : la recherche utilise le dernier état connu" : s.scanning ? L", vérification en cours" : s.live ? L", suivi en direct" : L", relu toutes les 30 minutes");
-    if (s.state != VolState::Ready) return L"Premier scan en cours, " + fmtCount(s.progress) + L" éléments trouvés";
-    wchar_t ms[64]; if (s.buildMs < 1000) swprintf_s(ms, L"%.0f ms", s.buildMs); else { swprintf_s(ms, L"%.1f s", s.buildMs / 1000); for (auto& c : ms) if (c == L'.') c = L','; }
-    return fmtCount(s.count) + L" éléments, " + (s.fromCache ? L"rechargés en " : L"indexés en ") + ms + (s.live ? L", suivi en direct" : L"");
+    if (s.net && s.state != VolState::Ready) return s.offline ? tr(L"Serveur injoignable, nouvel essai toutes les 30 secondes") : s.scanning ? trf(L"Premier scan en cours, {} éléments trouvés", {fmtCount(s.progress)}) : wstring(tr(L"En attente du scan"));
+    if (s.net) return trf(L"{} éléments", {fmtCount(s.count)}) + tr(s.offline ? L", serveur injoignable : la recherche utilise le dernier état connu" : s.scanning ? L", vérification en cours" : s.live ? L", suivi en direct" : L", relu toutes les 30 minutes");
+    if (s.state != VolState::Ready) return trf(L"Premier scan en cours, {} éléments trouvés", {fmtCount(s.progress)});
+    wchar_t ms[64]; if (s.buildMs < 1000) swprintf_s(ms, L"%.0f ms", s.buildMs); else { swprintf_s(ms, L"%.1f s", s.buildMs / 1000); if (!english()) for (auto& c : ms) if (c == L'.') c = L','; }
+    return trf(s.fromCache ? L"{} éléments, rechargés en {}" : L"{} éléments, indexés en {}", {fmtCount(s.count), ms}) + (s.live ? tr(L", suivi en direct") : L"");
 }
 
 // ================================================================ application des réglages
@@ -95,17 +95,17 @@ void applySettings() {
 // ================================================================ fichier
 static wstring optionsFile() { return appDataDir(false) + L"\\options.txt"; }
 void saveSettings() {
-    string o = "# Options de Filo. Les modifications faites ici sont lues au prochain lancement.\r\n"; char b[64];
+    string o = "# " + toUtf8(tr(L"Options de Filo. Les modifications faites ici sont lues au prochain lancement.")) + "\r\n"; char b[64];
     for (auto& t : OPTS) if (*t.key) {
-        o += "\r\n# " + toUtf8(t.name) + " : " + toUtf8(t.desc);
-        for (size_t i = 0; i < t.labels.size(); i++) o += (i ? ", " : " ") + std::to_string(i) + " = " + toUtf8(t.labels[i]);
-        if (t.k == OptK::Step || t.k == OptK::Slide) o += " De " + std::to_string(t.lo) + " à " + std::to_string(t.hi) + ".";
-        if (t.k == OptK::Scheme) { auto all = schemes(); for (size_t i = 0; i < all.size(); i++) o += (i ? ", " : " ") + std::to_string(i) + " = " + toUtf8(all[i].name); }
+        o += "\r\n# " + toUtf8(tr(t.name)) + (english() ? ": " : " : ") + toUtf8(tr(t.desc));
+        for (size_t i = 0; i < t.labels.size(); i++) o += (i ? ", " : " ") + std::to_string(i) + " = " + toUtf8(tr(t.labels[i]));
+        if (t.k == OptK::Step || t.k == OptK::Slide) o += toUtf8(trf(L" De {} à {}.", {std::to_wstring(t.lo), std::to_wstring(t.hi)}));
+        if (t.k == OptK::Scheme) { auto all = schemes(); for (size_t i = 0; i < all.size(); i++) o += (i ? ", " : " ") + std::to_string(i) + " = " + toUtf8(tr(all[i].name.c_str())); }
         o += "\r\n" + string(t.key) + " = ";
         if (t.b) o += cfg.*t.b ? "oui" : "non"; else if (t.s) o += toUtf8(cfg.*t.s); else if (t.k == OptK::Accent) sprintf_s(b, "%06X", cfg.accent), o += b; else o += std::to_string(cfg.*t.i);
         o += "\r\n";
     }
-    o += "\r\n# Thèmes personnels : nom, fond, texte\r\n"; for (auto& c : cfg.custom) { sprintf_s(b, ", %06X, %06X\r\n", c.panel, c.text); o += "theme-perso = " + toUtf8(c.name) + b; }
+    o += "\r\n# " + toUtf8(tr(L"Thèmes personnels : nom, fond, texte")) + "\r\n"; for (auto& c : cfg.custom) { sprintf_s(b, ", %06X, %06X\r\n", c.panel, c.text); o += "theme-perso = " + toUtf8(c.name) + b; }
     o += "\r\nversion = 2\r\ntheme-clair = " + std::to_string(cfg.light) + "\r\ntheme-sombre = " + std::to_string(cfg.dark) + "\r\ndossier-demarrage = " + toUtf8(cfg.startPath) + "\r\n";
     wstring f = optionsFile(), tmp = f + L".tmp"; bool ok; { Handle h(CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); DWORD n = 0; ok = h && WriteFile(h.h, o.data(), (DWORD)o.size(), &n, nullptr) && n == o.size(); }
     if (ok) MoveFileExW(tmp.c_str(), f.c_str(), MOVEFILE_REPLACE_EXISTING);
@@ -132,7 +132,7 @@ static bool isDefault(const Opt& o) { return o.b ? cfg.*o.b == DEF.*o.b : o.s ? 
 static void pickScheme(int i) { cfg.scheme = i; bool d = isDark(schemes()[i]); (d ? cfg.dark : cfg.light) = i; if (cfg.system && d != windowsDark()) cfg.system = false; }
 static void setChoice(Win& w, const Opt& o, int v) {
     cfg.*o.i = v;
-    if (o.i == &Settings::startup) { if (v == 2) cfg.startPath = w.tab().path; if (v == 3) w.deferred.push_back([&w] { saveLayout(); toast(w, L"Disposition actuelle enregistrée pour le démarrage"); }); }
+    if (o.i == &Settings::startup) { if (v == 2) cfg.startPath = w.tab().path; if (v == 3) w.deferred.push_back([&w] { saveLayout(); toast(w, tr(L"Disposition actuelle enregistrée pour le démarrage")); }); }
     changed(w);
 }
 static void reset(Win& w, const Opt& o) { if (o.b) cfg.*o.b = DEF.*o.b; else if (o.s) cfg.*o.s = DEF.*o.s; else if (o.k == OptK::Scheme) pickScheme(DEF.scheme); else cfg.*o.i = DEF.*o.i; changed(w); }
@@ -148,30 +148,30 @@ static void bump(Win& w, const Opt& o, int d) {
 }
 static wstring valueName(const Opt& o) {
     if (o.k == OptK::Font) return cfg.*o.s;
-    if (o.k == OptK::Scheme) return schemes()[cfg.scheme].name;
-    if (o.i == &Settings::startup && cfg.startup == 2) return cfg.startPath.empty() ? L"Accueil" : leafOf(cfg.startPath);
-    if (o.i == &Settings::startup && cfg.startup == 3) return L"Disposition enregistrée";
-    return o.labels[cfg.*o.i];
+    if (o.k == OptK::Scheme) return tr(schemes()[cfg.scheme].name.c_str());
+    if (o.i == &Settings::startup && cfg.startup == 2) return cfg.startPath.empty() ? tr(L"Accueil") : leafOf(cfg.startPath);
+    if (o.i == &Settings::startup && cfg.startup == 3) return tr(L"Disposition enregistrée");
+    return tr(o.labels[cfg.*o.i]);
 }
 // pastille de couleur + code hexadécimal
 static void colorField(Win& w, Rect c, int slot, u32 val, const std::function<void(u32)>& set) {
     u64 id = uid(&w, 410 + slot); TextEdit& t = w.optHex[slot]; wchar_t b[8]; swprintf_s(b, L"%06X", val & 0xFFFFFF); if (ui->focus != id) t.set(b);
     Rect f = c.cutR(84); Rect sw{f.x - 30, f.y + 3, 22, 22}; gfx.fill(sw, rgb(val), 11); gfx.stroke(sw, th.faint, 11);
-    int e = ui->edit(id, f, t, L"RRVVBB"); if (e & (E_ENTER | E_ESC)) ui->focus = uid(&w, 401);
+    int e = ui->edit(id, f, t, english() ? L"RRGGBB" : L"RRVVBB"); if (e & (E_ENTER | E_ESC)) ui->focus = uid(&w, 401);
     if (e & E_CHANGED) { const wchar_t* s = t.s.c_str(); if (*s == L'#') s++; wchar_t* end; u32 v = (u32)wcstoul(s, &end, 16); if (wcslen(s) == 6 && !*end) set(v); }
 }
 static void drawPopup(Win& w, const Opt& o, float H) {
     static vector<wstring> fonts; static float lx, ly; auto& in = ui->in; bool font = o.k == OptK::Font, sch = o.k == OptK::Scheme; if (font && fonts.empty()) fonts = gfx.families();
     auto sc = schemes(); vector<std::pair<int, wstring>> v; int cur = font ? -1 : cfg.*o.i; wstring q = foldWide(w.optPopQ.s);
     if (font) { for (int i = 0; i < (int)fonts.size(); i++) if (q.empty() || foldWide(fonts[i]).find(q) != wstring::npos) { if (fonts[i] == cfg.*o.s) cur = i; v.push_back({i, fonts[i]}); } }
-    else if (sch) { for (int i = 0; i < (int)sc.size(); i++) v.push_back({i, sc[i].name}); }
-    else for (int i = 0; i < (int)o.labels.size(); i++) v.push_back({i, o.labels[i]});
+    else if (sch) { for (int i = 0; i < (int)sc.size(); i++) v.push_back({i, tr(sc[i].name.c_str())}); }
+    else for (int i = 0; i < (int)o.labels.size(); i++) v.push_back({i, tr(o.labels[i])});
     int n = (int)v.size(); const float rh = 30; float gap = sch && n > NB ? 7.f : 0, list = std::min(n, font ? 9 : 12) * rh + gap, h = list + 10 + (font ? 38 : 0), wd = std::max(w.optPopAt.w, sch ? 230.f : 200.f);
     Rect b{w.optPopAt.r() - wd, w.optPopAt.b() + 4, wd, h}; if (b.b() > H - 6) b.y = std::max(6.f, w.optPopAt.y - 4 - h);
     auto close = [&] { w.optPop = -1; ui->focus = uid(&w, 401); }; if ((in.pressed[0] || in.pressed[1]) && !b.has(in.mx, in.my)) { close(); ui->active = 1; return; }
     ui->sheet(b, th.line); Rect l = b.inset(5); bool enter = false;
     if (font) {
-        Rect s = l.cutT(38).inset(3, 4); ui->focus = uid(&w, 402); int e = ui->edit(uid(&w, 402), s, w.optPopQ, L"Chercher une police"); ui->focus = uid(&w, 402); enter = e & E_ENTER;
+        Rect s = l.cutT(38).inset(3, 4); ui->focus = uid(&w, 402); int e = ui->edit(uid(&w, 402), s, w.optPopQ, tr(L"Chercher une police")); ui->focus = uid(&w, 402); enter = e & E_ENTER;
         if (e & E_CHANGED) { w.optPopSel = 0; w.optPopTarget = 0; return; } if (e & E_ESC) { close(); return; }
     } else ui->focus = ui->seen = uid(&w, 403);
     if (in.key == VK_ESCAPE) { in.key = 0; close(); return; }
@@ -186,22 +186,22 @@ static void drawPopup(Win& w, const Opt& o, float H) {
         if (sch) {
             Rect c = x.cutL(24); gfx.fill({c.x, c.y + 8, 14, 14}, rgb(sc[i].panel), 7); gfx.stroke({c.x, c.y + 8, 14, 14}, th.faint, 7);
             if (sel) {
-                Rect a = x.cutR(26).inset(0, 3); if (ui->button(uid(&w, 420, i), a, IC_COPY)) dup = i; ui->tooltip(a, L"Dupliquer pour le modifier");
-                if (i >= NB) { Rect d = x.cutR(26).inset(0, 3); if (ui->button(uid(&w, 421, i), d, IC_DELETE)) del = i; ui->tooltip(d, L"Supprimer ce thème"); }
+                Rect a = x.cutR(26).inset(0, 3); if (ui->button(uid(&w, 420, i), a, IC_COPY)) dup = i; ui->tooltip(a, tr(L"Dupliquer pour le modifier"));
+                if (i >= NB) { Rect d = x.cutR(26).inset(0, 3); if (ui->button(uid(&w, 421, i), d, IC_DELETE)) del = i; ui->tooltip(d, tr(L"Supprimer ce thème")); }
             }
         }
         gfx.text(x, v[i].second, F_UI, th.text); if (dup < 0 && del < 0 && ui->clicked(uid(&w, 422, i), r)) pick = i;
     }
     ui->unclip(); ui->scrollbar(uid(&w, 404), {l.r() - 7, l.y, 8, l.h}, n * rh + gap, l.h, w.optPopTarget, w.optPopScroll); w.optPopScroll = ui->smooth(w.optPopScroll, w.optPopTarget);
-    if (dup >= 0) { Scheme s = sc[dup]; s.name = L"Perso " + std::to_wstring(cfg.custom.size() + 1); cfg.custom.push_back(s); pickScheme((int)sc.size()); changed(w); close(); return; }
+    if (dup >= 0) { Scheme s = sc[dup]; s.name = tr(L"Perso ") + std::to_wstring(cfg.custom.size() + 1); cfg.custom.push_back(s); pickScheme((int)sc.size()); changed(w); close(); return; }
     if (del >= 0) { cfg.custom.erase(cfg.custom.begin() + (del - NB)); for (int* s : {&cfg.scheme, &cfg.dark, &cfg.light}) if (*s == del) *s = s == &cfg.light ? 0 : 3; else if (*s > del) --*s; w.optPopSel = 0; changed(w); return; }
     if (pick >= 0) { int id = v[pick].first; if (font) cfg.*o.s = fonts[id], changed(w); else if (sch) pickScheme(id), changed(w); else setChoice(w, o, id); close(); }
 }
 
 void drawOptions(Win& w, float W, float H) {
     static float lx, ly; auto& in = ui->in; bool pop = w.optPop >= 0; gfx.fill({0, 0, W, H}, rgb(0, .25f)); wstring f = foldWide(w.opt.s); vector<int> vis;
-    for (int i = 0; i < (int)OPTS.size(); i++) { auto& o = OPTS[i]; if ((o.k == OptK::Panel || o.k == OptK::Text) && !customScheme()) continue; if (f.empty() || foldWide(o.name).find(f) != wstring::npos || foldWide(o.desc).find(f) != wstring::npos) vis.push_back(i); }
-    auto vols = app.engine.status(); auto volName = [&](wchar_t l) { for (auto& d : app.drives) if (towupper(d.path[0]) == towupper(l)) return L"Index de " + d.label; return wstring(L"Index de ") + l + L":"; };
+    for (int i = 0; i < (int)OPTS.size(); i++) { auto& o = OPTS[i]; if ((o.k == OptK::Panel || o.k == OptK::Text) && !customScheme()) continue; if (f.empty() || foldWide(tr(o.name)).find(f) != wstring::npos || foldWide(tr(o.desc)).find(f) != wstring::npos) vis.push_back(i); }
+    auto vols = app.engine.status(); auto volName = [&](wchar_t l) { for (auto& d : app.drives) if (towupper(d.path[0]) == towupper(l)) return trf(L"Index de {}", {d.label}); return trf(L"Index de {}", {wstring(1, l) + L":"}); };
     for (int i = 0; i < (int)vols.size(); i++) if (f.empty() || foldWide(volName(vols[i].letter)).find(f) != wstring::npos) vis.push_back(VOL + i);
     int n = (int)vis.size(); w.optSel = std::clamp(w.optSel, 0, std::max(0, n - 1));
     float bh = std::min({H - 40, 620.f, 46 + 34 + std::max(1, n) * ROWH + 8}); Rect b{0, std::min(56.f, (H - bh) / 2), std::min(780.f, W - 32), bh}; b.x = (W - b.w) / 2; const Rect box = b;
@@ -217,22 +217,22 @@ void drawOptions(Win& w, float W, float H) {
     }
     // --- en-tête : recherche
     Rect q = b.cutT(46).inset(10, 8); if (ui->button(uid(&w, 405), q.cutR(30), IC_CLOSE)) { quit(); return; } q.cutR(6);
-    Rect fb = q.cutR(30); if (ui->button(uid(&w, 406), fb, IC_DOC)) { w.optDirty = false; w.deferred.push_back([&w] { saveSettings(); openPath(w.h, optionsFile()); }); } ui->tooltip(fb, L"Ouvrir le fichier des options");
+    Rect fb = q.cutR(30); if (ui->button(uid(&w, 406), fb, IC_DOC)) { w.optDirty = false; w.deferred.push_back([&w] { saveSettings(); openPath(w.h, optionsFile()); }); } ui->tooltip(fb, tr(L"Ouvrir le fichier des options"));
     gfx.text(q.cutL(28), IC_SEARCH, F_ICON, th.dim, A_CENTER); if (!pop && !hex) ui->focus = qid;
-    int e = ui->edit(qid, q, w.opt, L"Chercher une option", F_UI, false); if (e & E_CHANGED) { w.optSel = 0; w.optTarget = 0; } if (e & E_ESC) { quit(); return; }
+    int e = ui->edit(qid, q, w.opt, tr(L"Chercher une option"), F_UI, false); if (e & E_CHANGED) { w.optSel = 0; w.optTarget = 0; } if (e & E_ESC) { quit(); return; }
     gfx.fill({b.x, b.y, b.w, 1}, th.line); Rect foot = b.cutB(34); gfx.fill({foot.x, foot.y, foot.w, 1}, th.line);
     keyHints(foot, {{L"↑|↓", L"naviguer"}, {L"←|→", L"régler"}, {L"Entrée", L"changer"}, {L"Échap", L"fermer"}});
     // --- lignes
     Rect l = b.inset(6, 4); ui->clip(l); if (ui->hover(l)) w.optTarget -= in.wheel * ROWH * 2; bool moved = in.mx != lx || in.my != ly; if (!pop) lx = in.mx, ly = in.my;
     if (w.optReveal && !pop) { float y = w.optSel * ROWH; w.optTarget = std::clamp(w.optTarget, y + ROWH - l.h, y); w.optReveal = false; }
-    if (!n) gfx.text(l, L"Aucune option ne correspond", F_UI, th.faint, A_CENTER);
+    if (!n) gfx.text(l, tr(L"Aucune option ne correspond"), F_UI, th.faint, A_CENTER);
     for (int i = std::max(0, (int)(w.optScroll / ROWH)); i < n; i++) {
         Rect r{l.x, l.y + i * ROWH - w.optScroll, l.w - 10, ROWH}; if (r.y > l.b()) break; int idx = vis[i]; auto& o = OPTS[idx < VOL ? idx : 0]; if (ui->hover(r) && moved && !ui->active) w.optSel = i; bool sel = i == w.optSel, go = use && sel; u64 id = uid(&w, 430, idx);
         gfx.fill({r.x + 8, r.b() - 1, r.w - 16, 1}, fade(th.line, .6f)); if (sel) { gfx.fill(r, fade(th.accent, .08f), 5); gfx.stroke(r, fade(th.accent, .8f), 5); }
         if (idx >= VOL) { auto& s = vols[idx - VOL]; Rect x = r.inset(10, 0); gfx.text({x.x, x.y + 7, x.w, 18}, volName(s.letter), F_UI, th.text); gfx.text({x.x, x.y + 25, x.w, 17}, volumeState(s), F_SMALL, th.faint); continue; }
         Rect x = r.inset(10, 0), c = x.cutR(std::min(190.f, x.w * .45f)), m{c.x, c.y + (c.h - 28) / 2, c.w, 28};
-        Rect u = x.cutR(34); if (!isDefault(o)) { u = {u.x, u.y + 11, 28, 28}; if (ui->button(uid(&w, 431, idx), u, IC_RESET)) reset(w, o); ui->tooltip(u, L"Valeur d'origine"); }
-        gfx.text({x.x, x.y + 7, x.w, 18}, o.name, F_UI, th.text); gfx.text({x.x, x.y + 25, x.w, 17}, o.desc, F_SMALL, th.faint);
+        Rect u = x.cutR(34); if (!isDefault(o)) { u = {u.x, u.y + 11, 28, 28}; if (ui->button(uid(&w, 431, idx), u, IC_RESET)) reset(w, o); ui->tooltip(u, tr(L"Valeur d'origine")); }
+        gfx.text({x.x, x.y + 7, x.w, 18}, tr(o.name), F_UI, th.text); gfx.text({x.x, x.y + 25, x.w, 17}, tr(o.desc), F_SMALL, th.faint);
         switch (o.k) {
         case OptK::Toggle: if (ui->toggle(id, m, cfg.*o.b) || go) { cfg.*o.b = !(cfg.*o.b); changed(w); } break;
         case OptK::Step: {
@@ -251,7 +251,7 @@ void drawOptions(Win& w, float W, float H) {
             for (u32 a : ACCENTS) { Rect s{m.x + k * 15.f, m.y + 8, 12, 12}; if (s.r() > m.r() - 116) break; gfx.fill(s, rgb(a), 6); if (ui->clicked(uid(&w, 434, k++), s.inset(-1, -6))) cfg.accent = (int)a, changed(w); }
             if (go) { for (k = 0; k < 4 && ACCENTS[k] != (u32)cfg.accent; k++); cfg.accent = (int)ACCENTS[(k + 1) % 5]; changed(w); } } break;
         case OptK::Network: if (ui->toggle(id, m, app.engine.network) || go) w.deferred.push_back([&w] { for (auto& c : commands) if (c.icon && !wcscmp(c.icon, IC_NET)) c.fn(w); }); break;
-        case OptK::Turbo: if (ui->button(id, m, IC_BOLT, L"Lancer", false, app.engine.scanning == 0) || go) w.deferred.push_back([&w] { w.overlay = Overlay::None; w.ui.focus = 0; turboIndex(w); }); break;
+        case OptK::Turbo: if (ui->button(id, m, IC_BOLT, tr(L"Lancer"), false, app.engine.scanning == 0) || go) w.deferred.push_back([&w] { w.overlay = Overlay::None; w.ui.focus = 0; turboIndex(w); }); break;
         case OptK::Panel: colorField(w, m, 1, customScheme()->panel, [&](u32 v) { customScheme()->panel = v; pickScheme(cfg.scheme); changed(w); }); break;
         case OptK::Text: colorField(w, m, 2, customScheme()->text, [&](u32 v) { customScheme()->text = v; changed(w); }); break;
         }

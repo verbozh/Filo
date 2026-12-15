@@ -106,20 +106,20 @@ struct Ftp : Conn {
         }
         wchar_t who[256] = L"?", by[256] = L"?"; CertGetNameStringW(c, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, who, 256); CertGetNameStringW(c, CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_NAME_ISSUER_FLAG, nullptr, by, 256); CertFreeCertificateContext(c);
         wstring p = toWide(print); if (good || (!l.cert.empty() && l.cert == p)) return;
-        wstring t = L"Certificat au nom de « " + wstring(who) + L" », émis par « " + by + L" ». Windows ne peut pas confirmer qu'il appartient à " + host + (l.cert.empty() ? L"." : L", et il a changé depuis la dernière fois.");
-        if (!l.ask.trust || !l.ask.trust(l.cert.empty() ? L"Certificat non reconnu" : L"Le certificat du serveur a changé", t, p)) throw RemoteError{L"Connexion annulée", true, true};
+        wstring t = trf(l.cert.empty() ? L"Certificat au nom de {}, émis par {}. Windows ne peut pas confirmer qu'il appartient à {}." : L"Certificat au nom de {}, émis par {}. Windows ne peut pas confirmer qu'il appartient à {}, et il a changé depuis la dernière fois.", {q(who), q(by), host});
+        if (!l.ask.trust || !l.ask.trust(tr(l.cert.empty() ? L"Certificat non reconnu" : L"Le certificat du serveur a changé"), t, p)) throw RemoteError{L"Connexion annulée", true, true};
         l.cert = p; if (l.certAccepted) l.certAccepted(p);
     }
     void open() override {
-        addrinfoW hint{}, *ai = nullptr; hint.ai_socktype = SOCK_STREAM; if (GetAddrInfoW(host.c_str(), std::to_wstring(portOf(l.at)).c_str(), &hint, &ai) || !ai) lost(L"Serveur introuvable : " + host);
+        addrinfoW hint{}, *ai = nullptr; hint.ai_socktype = SOCK_STREAM; if (GetAddrInfoW(host.c_str(), std::to_wstring(portOf(l.at)).c_str(), &hint, &ai) || !ai) lost(trf(L"Serveur introuvable : {}", {host}));
         SOCKET s = INVALID_SOCKET; int e = 0; for (auto* a = ai; a && s == INVALID_SOCKET && !aborted; a = a->ai_next) { s = dial(a->ai_addr, (int)a->ai_addrlen, 15000); if (s == INVALID_SOCKET) e = WSAGetLastError(); else memcpy(&peer, a->ai_addr, a->ai_addrlen), peerLen = (int)a->ai_addrlen; } FreeAddrInfoW(ai); check();
-        if (s == INVALID_SOCKET) lost(e == WSAECONNREFUSED ? host + L" refuse la connexion sur le port " + std::to_wstring(portOf(l.at)) : host + L" ne répond pas");
+        if (s == INVALID_SOCKET) lost(e == WSAECONNREFUSED ? trf(L"{} refuse la connexion sur le port {}", {host, std::to_wstring(portOf(l.at))}) : trf(L"{} ne répond pas", {host}));
         ctl.s = s; ctl.stop = &aborted; reg(s); check(); const bool implicit = l.at.proto == Proto::Ftps && portOf(l.at) == 990; if (implicit) { creds.open(); ctl.startTls(creds, host); verify(); }
-        string t; int c = reply(t); if (c / 100 != 2) lost(L"Le serveur refuse la connexion : " + text(t));
+        string t; int c = reply(t); if (c / 100 != 2) lost(trf(L"Le serveur refuse la connexion : {}", {text(t)}));
         if (l.at.proto == Proto::Ftps && !implicit) { c = cmd("AUTH TLS", t); if (c != 234) lost(L"Ce serveur ne propose pas de connexion chiffrée (FTPS)"); if (!buf.empty() || !ctl.plain.empty()) lost(L"Réponse du serveur illisible"); creds.open(); ctl.startTls(creds, host); verify(); }
         tls = l.at.proto == Proto::Ftps; wstring pw; wstring user = l.at.user.empty() ? L"anonymous" : l.at.user; c = cmd("USER " + toUtf8(user), t);
         if (c == 331 || c == 332) { if (l.at.user.empty()) pw = L"anonymous@"; else if (!l.ask.secret || !l.ask.secret(L"Mot de passe", true, pw)) throw RemoteError{L"Connexion annulée", true, true}; string p = "PASS " + toUtf8(pw); c = cmd(p, t); SecureZeroMemory(p.data(), p.size()); SecureZeroMemory(pw.data(), pw.size() * 2); }
-        if (c == 530) throw RemoteError{L"Identifiant ou mot de passe refusé par " + host, true, false, true}; if (c / 100 != 2) lost(L"Connexion refusée : " + text(t));
+        if (c == 530) throw RemoteError{trf(L"Identifiant ou mot de passe refusé par {}", {host}), true, false, true}; if (c / 100 != 2) lost(trf(L"Connexion refusée : {}", {text(t)}));
         if (cmd("FEAT", t) == 211) { for (auto& x : t) x = (char)toupper((u8)x); mlsd = t.find("MLST") != string::npos || t.find("MLSD") != string::npos; mfmt = t.find("MFMT") != string::npos; utf8 = t.find("UTF8") != string::npos; } if (utf8) cmd("OPTS UTF8 ON", t);
         if (tls) { if (cmd("PBSZ 0", t) / 100 != 2 || cmd("PROT P", t) / 100 != 2) lost(L"Ce serveur refuse de chiffrer les données"); }
         must("TYPE I");
@@ -146,7 +146,7 @@ struct Ftp : Conn {
         string t; int port = 0; if (epsv) { int c = cmd("EPSV", t); size_t a = t.find("|||"); if (c == 229 && a != string::npos) port = atoi(t.c_str() + a + 3); else epsv = false; }
         if (!port) { int c = cmd("PASV", t), v[6]; size_t a = t.find_first_of("0123456789", 4); if (c != 227 || a == string::npos || sscanf_s(t.c_str() + a, "%d,%d,%d,%d,%d,%d", v, v + 1, v + 2, v + 3, v + 4, v + 5) != 6) throw RemoteError{L"le serveur refuse le mode passif"}; port = v[4] * 256 + v[5]; }
         if (port < 1 || port > 65535) lost(L"Réponse du serveur illisible"); sockaddr_storage a = peer; (a.ss_family == AF_INET6 ? ((sockaddr_in6*)&a)->sin6_port : ((sockaddr_in*)&a)->sin_port) = htons((u16)port);
-        SOCKET s = dial((sockaddr*)&a, peerLen, 15000); check(); if (s == INVALID_SOCKET) lost(L"La connexion de données est bloquée, sans doute par un pare-feu (port " + std::to_wstring(port) + L")");
+        SOCKET s = dial((sockaddr*)&a, peerLen, 15000); check(); if (s == INVALID_SOCKET) lost(trf(L"La connexion de données est bloquée, sans doute par un pare-feu (port {})", {std::to_wstring(port)}));
         d.s = s; d.stop = &aborted; reg(s); check(); int c = cmd(command, t); if (c / 100 != 1) { drop(d); throw RemoteError{why(c, t), c == 421}; }
         if (tls) { d.startTls(creds, host); if (d.cert() != print) lost(L"Le certificat de la connexion de données ne correspond pas"); }
     }

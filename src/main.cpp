@@ -89,7 +89,7 @@ static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_DEVICECHANGE: if (wp == DBT_DEVICEARRIVAL || wp == DBT_DEVICEREMOVECOMPLETE || wp == DBT_DEVNODES_CHANGED) { refreshDrives(); std::thread([] { app.engine.rescanDrives(); }).detach(); } return TRUE;
     case WM_QUERYENDSESSION: saveSession(); app.engine.saveAll(); return TRUE;
     case WM_CLOSE:
-        if (wstring why; app.wins.size() == 1 && wp != 1 && serversBusy(why)) { auto a = std::make_shared<Ask>(); a->title = L"Quitter Filo ?"; a->text = why + L" Quitter maintenant l'interrompt."; a->buttons = {L"Quitter", L"Attendre"}; a->danger = true; a->done = [h](int b, const wstring&, bool) { if (!b) PostMessageW(h, WM_CLOSE, 1, 0); }; ask(a); return 0; }
+        if (wstring why; app.wins.size() == 1 && wp != 1 && serversBusy(why)) { auto a = std::make_shared<Ask>(); a->title = tr(L"Quitter Filo ?"); a->text = why + tr(L" Quitter maintenant l'interrompt."); a->buttons = {tr(L"Quitter"), tr(L"Attendre")}; a->danger = true; a->done = [h](int b, const wstring&, bool) { if (!b) PostMessageW(h, WM_CLOSE, 1, 0); }; ask(a); return 0; }
         saveSession(); if (app.wins.size() == 1) ShowWindow(h, SW_HIDE); DestroyWindow(h); return 0;
     case WM_DESTROY: RevokeDragDrop(h); return 0;
     case WM_NCDESTROY: forgetWindow(w); SetWindowLongPtrW(h, GWLP_USERDATA, 0); std::erase_if(app.wins, [&](auto& x) { return x.get() == w; }); if (app.wins.empty()) PostQuitMessage(0); return 0;
@@ -144,7 +144,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     WNDCLASSEXW wc{sizeof wc}; wc.style = CS_DBLCLKS; wc.lpfnWndProc = wndProc; wc.hInstance = inst; wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1)); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.lpszClassName = CLS; RegisterClassExW(&wc);
     WNDCLASSEXW wk{sizeof wk}; wk.lpfnWndProc = wakeProc; wk.hInstance = inst; wk.lpszClassName = WAKE; RegisterClassExW(&wk);
     wakeWnd = CreateWindowExW(0, WAKE, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, inst, nullptr);
-    if (!gfx.init()) { MessageBoxW(nullptr, L"Impossible d'initialiser Direct3D 11.", APP_NAME, MB_ICONERROR); return 1; }
+    if (!gfx.init()) { MessageBoxW(nullptr, tr(L"Impossible d'initialiser Direct3D 11."), APP_NAME, MB_ICONERROR); return 1; }
     app.engine.onChange = [] { if (!app.indexPing.exchange(true)) PostMessageW(wakeWnd, WM_APP_INDEX, 0, 0); };
     loadSettings(); applySettings(); imagesInit(); app.places = knownPlaces(); iconPlaces(app.places); refreshDrives();
     loadSites(); app.restoring = true; bool restored = loadSession() || (cfg.startup == 3 && loadLayout()); app.restoring = false;

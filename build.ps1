@@ -20,17 +20,17 @@ if (-not $BenchOnly -and (Test-Path "$root\bin\Filo.exe")) { $old = "$root\obj\$
 $opt = if ($Debug) { '/Od /Zi /MTd /D_DEBUG' } else { '/O2 /GL /Gy /MT /DNDEBUG' }
 $link = if ($Debug) { '/DEBUG' } else { '/LTCG /OPT:REF /OPT:ICF' }
 $cc = "cl /nologo /std:c++20 /utf-8 /permissive- /EHsc /W3 /MP $opt"
-$engine = 'src\util.cpp src\index.cpp src\search.cpp src\scan.cpp src\watch.cpp'
+$engine = 'src\util.cpp src\lang.cpp src\index.cpp src\search.cpp src\scan.cpp src\watch.cpp'
 $libs = 'user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib'
 
 $cmds = @()
 if (-not $BenchOnly) {
     $cmds += 'rc /nologo /fo obj\app.res res\app.rc'
-    $cmds += "$cc /Foobj\ $engine src\remote.cpp src\sftp.cpp src\ftp.cpp src\render.cpp src\shell.cpp src\ui.cpp src\options.cpp src\app.cpp src\servers.cpp src\transfers.cpp src\views.cpp src\main.cpp obj\app.res /Febin\Filo.exe /link $link /SUBSYSTEM:WINDOWS $libs"
+    $cmds += "$cc /Foobj\ $engine src\remote.cpp src\sftp.cpp src\ftp.cpp src\zip.cpp src\render.cpp src\shell.cpp src\ui.cpp src\options.cpp src\app.cpp src\servers.cpp src\transfers.cpp src\views.cpp src\main.cpp obj\app.res /Febin\Filo.exe /link $link /SUBSYSTEM:WINDOWS $libs"
 }
 if ($Test -or $BenchOnly) {
     New-Item -ItemType Directory -Force "$root\obj\bench" | Out-Null
-    $cmds += "$cc /Foobj\bench\ $engine src\remote.cpp tests\bench.cpp /Febin\filo-bench.exe /link $link /SUBSYSTEM:CONSOLE $libs"
+    $cmds += "$cc /Foobj\bench\ $engine src\remote.cpp src\zip.cpp tests\bench.cpp /Febin\filo-bench.exe /link $link /SUBSYSTEM:CONSOLE $libs"
 }
 # un petit .bat évite de dépendre de l'environnement du terminal courant
 $bat = "$root\obj\build.bat"

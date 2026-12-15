@@ -56,23 +56,27 @@ void parallelFor(int n, const std::function<void(int)>& f, int maxThreads) {
 }
 
 wstring fmtCount(u64 n) {
-    wstring d = std::to_wstring(n), o;
-    for (size_t i = 0; i < d.size(); i++) { if (i && (d.size() - i) % 3 == 0) o += L'\u202F'; o += d[i]; }
+    wstring d = std::to_wstring(n), o; const wchar_t sep = english() ? L',' : 0x202F;
+    for (size_t i = 0; i < d.size(); i++) { if (i && (d.size() - i) % 3 == 0) o += sep; o += d[i]; }
     return o;
 }
 wstring fmtSize(u64 b) {
-    if (b < 1024) return std::to_wstring(b) + L" o";
-    static const wchar_t* U[] = {L"Ko", L"Mo", L"Go", L"To", L"Po"};
+    if (b < 1024) return std::to_wstring(b) + (english() ? L" B" : L" o");
+    static const wchar_t* U[] = {L"Ko", L"Mo", L"Go", L"To", L"Po"}, *E[] = {L"KB", L"MB", L"GB", L"TB", L"PB"};
     double v = b / 1024.0; int u = 0;
     while (v >= 999.5 && u < 4) v /= 1024, u++;
-    wchar_t s[32]; swprintf_s(s, v < 9.995 ? L"%.2f %s" : v < 99.95 ? L"%.1f %s" : L"%.0f %s", v, U[u]);
-    for (wchar_t* p = s; *p; p++) if (*p == '.') *p = ',';
+    wchar_t s[32]; swprintf_s(s, v < 9.995 ? L"%.2f %s" : v < 99.95 ? L"%.1f %s" : L"%.0f %s", v, english() ? E[u] : U[u]);
+    if (!english()) for (wchar_t* p = s; *p; p++) if (*p == '.') *p = ',';
     return s;
 }
+// En anglais, les formats courts de Windows : l'ordre jour/mois et l'heure sur 12 ou 24 h varient d'un pays à l'autre.
+static wstring localDate(const SYSTEMTIME& s) { wchar_t b[64]; return GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, &s, nullptr, b, 64, nullptr) ? b : L""; }
+static wstring localTime(const SYSTEMTIME& s) { wchar_t b[64]; return GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, &s, nullptr, b, 64) ? b : L""; }
 wstring fmtDate(u32 t) {
     if (!t) return L"";
     u64 ft = unixToFt(t); SYSTEMTIME u, s;
     FileTimeToSystemTime((FILETIME*)&ft, &u); SystemTimeToTzSpecificLocalTime(nullptr, &u, &s);
+    if (english()) return localDate(s) + L" " + localTime(s);
     wchar_t b[32]; swprintf_s(b, L"%02d/%02d/%04d %02d:%02d", s.wDay, s.wMonth, s.wYear, s.wHour, s.wMinute);
     return b;
 }
@@ -80,13 +84,16 @@ wstring fmtWhen(u32 t) {
     if (!t) return L""; u64 ft = unixToFt(t), now; GetSystemTimePreciseAsFileTime((FILETIME*)&now); SYSTEMTIME u, s, n; i64 day[2]; int k = 0;
     for (u64* v : {&ft, &now}) { FileTimeToSystemTime((FILETIME*)v, &u); SYSTEMTIME& o = k ? n : s; SystemTimeToTzSpecificLocalTime(nullptr, &u, &o); SYSTEMTIME d{o.wYear, o.wMonth, 0, o.wDay}; FILETIME f; SystemTimeToFileTime(&d, &f); day[k++] = *(i64*)&f / 864000000000; }
     i64 ago = day[1] - day[0]; wchar_t b[40];
+    if (english()) return ago == 0 || ago == 1 ? wstring(ago ? L"Yesterday " : L"Today ") + localTime(s) : localDate(s);
     if (ago == 0 || ago == 1) swprintf_s(b, L"%s %02d:%02d", ago ? L"Hier" : L"Aujourd'hui", s.wHour, s.wMinute); else swprintf_s(b, L"%02d/%02d/%04d", s.wDay, s.wMonth, s.wYear);
     return b;
 }
 static std::unordered_map<wstring, wstring>& typeNames() {
     static std::unordered_map<wstring, wstring> names = [] {
-        std::unordered_map<wstring, wstring> m; m[L""] = L"Fichier";
-        auto add = [&](std::initializer_list<const wchar_t*> e, const wchar_t* n, bool tag = false) { for (auto* x : e) { wstring u = x; for (auto& c : u) c = towupper(c); m[x] = tag ? n + (L" " + u) : n; } };
+        std::unordered_map<wstring, wstring> m; m[L""] = tr(L"Fichier");
+        auto add = [&](std::initializer_list<const wchar_t*> e, const wchar_t* fr, bool tag = false) {  // « Image PNG », “PNG image”
+            const wstring n = tr(fr); for (auto* x : e) { wstring u = x; for (auto& c : u) c = towupper(c); if (!tag) m[x] = n; else if (english()) { wstring l = n; l[0] = towlower(l[0]); m[x] = u + L" " + l; } else m[x] = n + L" " + u; }
+        };
         add({L"lnk"}, L"Raccourci"); add({L"url", L"website"}, L"Lien web"); add({L"txt", L"log"}, L"Texte"); add({L"md"}, L"Markdown"); add({L"ini", L"cfg", L"conf", L"inf"}, L"Configuration"); add({L"csv"}, L"Tableau CSV"); add({L"rtf"}, L"Texte RTF");
         add({L"doc", L"docx", L"docm", L"dotx"}, L"Word"); add({L"xls", L"xlsx", L"xlsm", L"xlsb", L"xltx"}, L"Excel"); add({L"ppt", L"pptx", L"pptm", L"ppsx"}, L"PowerPoint"); add({L"vsd", L"vsdx"}, L"Visio"); add({L"one"}, L"OneNote"); add({L"accdb", L"mdb"}, L"Access"); add({L"msg", L"eml"}, L"E-mail"); add({L"pst", L"ost"}, L"Données Outlook");
         add({L"jpg", L"jpeg", L"png", L"gif", L"bmp", L"webp", L"tif", L"tiff", L"svg", L"heic", L"psd"}, L"Image", true); add({L"ico"}, L"Icône"); add({L"mp4", L"mkv", L"avi", L"mov", L"wmv", L"webm"}, L"Vidéo", true); add({L"mp3", L"wav", L"flac", L"m4a", L"ogg", L"wma"}, L"Audio", true);
@@ -98,7 +105,7 @@ static std::unordered_map<wstring, wstring>& typeNames() {
 }
 vector<wstring> extsNamed(const wstring& type) { vector<wstring> v; for (auto& [e, n] : typeNames()) if (n == type) v.push_back(e); std::sort(v.begin(), v.end()); return v; }
 const wstring& typeName(const wstring& ext) {
-    auto& names = typeNames(); auto i = names.find(ext); if (i == names.end()) { wstring u = ext; for (auto& c : u) c = towupper(c); if (u.size() > 12) u = L"Fichier"; i = names.emplace(ext, u).first; }  // inconnu : l'extension elle-même
+    auto& names = typeNames(); auto i = names.find(ext); if (i == names.end()) { wstring u = ext; for (auto& c : u) c = towupper(c); if (u.size() > 12) u = tr(L"Fichier"); i = names.emplace(ext, u).first; }  // inconnu : l'extension elle-même
     return i->second;
 }
 int naturalCmp(const wchar_t* a, const wchar_t* b) {

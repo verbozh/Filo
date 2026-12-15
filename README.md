@@ -1,6 +1,6 @@
 # Filo
 
-Explorateur de fichiers pour Windows 10/11, écrit en C++ et Direct2D. Interface en français.
+Explorateur de fichiers pour Windows 10/11, écrit en C++ et Direct2D. Interface en français ou en anglais, selon la langue de Windows.
 
 ![Un dossier local et un serveur côte à côte](docs/capture.png)
 
@@ -8,6 +8,7 @@ Explorateur de fichiers pour Windows 10/11, écrit en C++ et Direct2D. Interface
 - index de tous les disques, y compris les lecteurs réseau, mis à jour en direct
 - liste de tous les fichiers d'un dossier et de ses sous-dossiers, filtrable au clavier et par type
 - serveurs SFTP, FTPS et FTP dans les mêmes panneaux que les dossiers locaux
+- archives `.zip` ouvertes comme des dossiers, en lecture seule
 - un seul `.exe`, pas d'installation, pas de droits administrateur
 
 ## Télécharger
@@ -41,6 +42,8 @@ L'exécutable est dans `bin\Filo.exe`. Autres options : `-Test` lance les tests 
 | `type:image` | `video`, `audio`, `doc`, `code`, `archive`, `exe`, `dossier`, `fichier` |
 | `dossier:photos` | seulement les dossiers |
 
+Les mots-clés anglais marchent aussi : `size:>10mb`, `date:yesterday`, `week`, `month`, `year`, `folder:`, `file:`.
+
 `Ctrl+Maj+E` affiche tous les fichiers des sous-dossiers dans une seule liste. `Ctrl+K` filtre par type. `Échap` annule, une étape à la fois.
 
 ## Serveurs
@@ -53,6 +56,12 @@ L'exécutable est dans `bin\Filo.exe`. Autres options : `-Test` lance les tests 
 - Supprimer sur un serveur est définitif, après confirmation.
 - SFTP utilise le client OpenSSH de Windows : vos clés, `~/.ssh/config` et `known_hosts` servent tels quels. Les clés `.ppk` de PuTTY doivent d'abord être converties au format OpenSSH.
 - Les serveurs enregistrés dans WinSCP peuvent être importés, sans leurs mots de passe.
+
+## Archives .zip
+
+Un `.zip` s'ouvre comme un dossier. Copier ou glisser son contenu ailleurs l'extrait, avec les dates d'origine. L'archive elle-même n'est jamais modifiée.
+
+Pris en charge : Deflate, Deflate64, fichiers non compressés, zip64, archives auto-extractibles. Pas de fichiers protégés par mot de passe ni d'archives en plusieurs morceaux.
 
 ## Performances
 
@@ -115,8 +124,7 @@ Filo ne se connecte qu'aux serveurs que vous ouvrez.
 - Les dossiers que vous n'avez pas le droit de lire ne sont pas indexés, et leur taille n'est pas comptée.
 - Les disques locaux non NTFS sont scannés au lancement, sans suivi en direct.
 - Les chemins `\\serveur\partage` sans lettre de lecteur ne sont pas indexés.
-- Serveurs : pas de recherche dans les sous-dossiers, pas de synchronisation de dossiers, pas de reprise au milieu d'un fichier. Essayés seulement avec des serveurs de test sur le même PC.
-- Jamais testés : l'indexation turbo (lecture de la MFT en administrateur), les disques amovibles et le glisser-déposer avec d'autres applications.
+- Serveurs : pas de recherche dans les sous-dossiers, pas de synchronisation de dossiers, pas de reprise au milieu d'un fichier.
 
 Fonctionnement interne : [docs/architecture.md](docs/architecture.md)
 

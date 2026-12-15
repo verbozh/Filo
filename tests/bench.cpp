@@ -4,6 +4,7 @@
 //   filo-bench mft C          idem par la MFT (demande l'élévation)
 //   filo-bench live C         cache + rattrapage du journal + suivi en direct
 //   filo-bench net N [6]      scan d'un lecteur réseau (lecture seule), avec 6 threads
+//   filo-bench zip a.zip [dossier]  lit toute l'archive (contrôle CRC), l'extrait si un dossier est donné
 //   filo-bench notify Q       suivi par notifications sur Q:, un disque local d'essai (subst) traité comme un partage
 #include "../src/index.h"
 #include "../src/remote.h"
@@ -37,6 +38,44 @@ static void remote() {
     for (string l : {string("total 12"), string(""), string("drwxr-xr-x 2 a b 1 Jan 1 2020 .."), string("-rw-r--r-- 1 a b 1 Jan 1 2020 ../x")}) CHECK(!parseListLine(l, i, 2026, 1));
     CHECK(parseMlsdLine("type=file;size=7;modify=20240131103300;UNIX.mode=0640; a; b.txt", i) && i.name == "a; b.txt" && i.size == 7 && i.mode == 0640 && i.mtime && parseMlsdLine("Type=dir; d", i) && i.dir && !parseMlsdLine("type=cdir; .", i) && !parseMlsdLine("type=file; a/b", i));
     CHECK(joinServer("/", "a") == "/a" && joinServer("/a", "b") == "/a/b" && parentServer("/a/b") == "/a" && parentServer("/a") == "/");
+}
+static int zipMain(const wstring& file, const wstring& out) {
+    auto c = zipConn(file); u64 files = 0, bytes = 0, bad = 0; double t0 = nowMs();
+    try { c->open(); } catch (RemoteError& e) { printf("%ls\n", e.text.c_str()); return 1; }
+    std::function<void(const string&, const wstring&)> walk = [&](const string& dir, const wstring& to) {
+        if (!to.empty()) CreateDirectoryW(to.c_str(), nullptr);
+        for (auto& i : c->list(dir)) {
+            string p = joinServer(dir, i.name); wstring dst = to.empty() ? L"" : to + L"\\" + safeLocalName(nameFromServer(i.name));
+            if (i.dir) { walk(p, dst); continue; }
+            Handle h; if (!dst.empty()) h.h = CreateFileW(dst.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+            try { c->get(p, [&](const char* b, size_t n) { DWORD k; if (h) WriteFile(h.h, b, (DWORD)n, &k, nullptr); bytes += n; return true; }); files++; }
+            catch (RemoteError& e) { bad++; printf("  %s : %ls\n", p.c_str(), e.text.c_str()); }
+        }
+    };
+    try { walk("/", out); } catch (RemoteError& e) { printf("%ls\n", e.text.c_str()); return 1; }
+    double s = (nowMs() - t0) / 1000; printf("%llu fichiers, %.1f Mo en %.2f s (%.0f Mo/s), %llu erreurs\n", files, bytes / 1e6, s, bytes / 1e6 / std::max(s, 0.001), bad); return bad ? 1 : 0;
+}
+// Chaque texte passé à tr(), trf() ou plural() doit avoir sa traduction dans lang.cpp. Les sources sont lues à côté de bin\.
+static void translations() {
+    wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); auto dir = std::filesystem::path(exe).parent_path().parent_path() / L"src"; int missing = 0;
+    if (!std::filesystem::exists(dir)) { printf("  sources introuvables, traductions non vérifiées\n"); return; }
+    for (auto& f : std::filesystem::directory_iterator(dir)) {
+        if (f.path().extension() != L".cpp" || f.path().filename() == L"lang.cpp") continue;
+        std::ifstream in(f.path(), std::ios::binary); wstring s = toWide(string(std::istreambuf_iterator<char>(in), {}));
+        for (const wchar_t* fn : {L"tr(", L"trf(", L"plural("}) for (size_t at = s.find(fn); at != wstring::npos; at = s.find(fn, at + 1)) {
+            if (at && (iswalnum(s[at - 1]) || s[at - 1] == L'_' || s[at - 1] == L':')) continue;
+            if (s.compare(at - (at >= 7 ? 7 : 0), 7, L"wstring") == 0) continue;  // la définition de plural
+            int depth = 1, arg = 0; const int want = fn[0] == L'p' ? 1 : 0; bool firstOnly = fn[1] == L'r' && fn[2] == L'f';
+            for (size_t i = at + wcslen(fn); i < s.size() && depth; i++) {
+                wchar_t c = s[i];
+                if (c == L'(' || c == L'{') depth++; else if (c == L')' || c == L'}') depth--; else if (c == L',' && depth == 1) arg++;
+                else if (c == L'"') { bool wide = s[i - 1] == L'L'; wstring lit; for (i++; i < s.size() && s[i] != L'"'; i++) { if (s[i] == L'\\') { i++; lit += s[i] == L'n' ? L'\n' : s[i]; } else lit += s[i]; }
+                    if (wide && depth == 1 && (fn[0] == L'p' ? arg >= want : !firstOnly || arg == 0) && !lit.empty() && !hasTranslation(lit.c_str())) { if (missing++ < 20) printf("  sans traduction (%s) : %s\n", toUtf8(f.path().filename().wstring()).c_str(), toUtf8(lit).c_str()); } }
+                else if (c == L'\'') { i++; if (s[i] == L'\\') i++; i++; }
+            }
+        }
+    }
+    CHECK(missing == 0);
 }
 static void unit() {
     remote();
@@ -94,6 +133,7 @@ static void unit() {
     vector<string> names; for (u32 i = 0; i < 60000; i++) { wstring n; for (u32 k = 1 + rnd() % 40; k--;) n += L"abc"[rnd() % 3]; names.push_back(toUtf8(n)); add(rb[0], 100 + i, 5, n.c_str(), 1); }
     auto rv = std::make_shared<Volume>(); rv->build(rb); Engine e3; e3.vols.push_back(rv);
     for (auto* q : {L"a", L"ab", L"abc", L"aabbcc", L"abcabcabc", L"cccccccccccc"}) { size_t k = 0; for (auto& n : names) k += n.find(toUtf8(q)) != string::npos; CHECK(find(e3, q).size() == k); }
+    translations();
     printf("%d verifications, %d echecs\n", passed, failed);
 }
 static void queries(Engine& e) {
@@ -113,6 +153,7 @@ int wmain(int argc, wchar_t** argv) {
     SetConsoleOutputCP(CP_UTF8); foldTable();
     wstring cmd = argc > 1 ? argv[1] : L"test"; wchar_t L = argc > 2 ? towupper(argv[2][0]) : 'C';
     if (cmd == L"--mft" && argc > 3) return mftHelperMain(L, argv[3]);
+    if (cmd == L"zip" && argc > 2) return zipMain(argv[2], argc > 3 ? argv[3] : L"");
     if (cmd == L"test") { unit(); return failed; }
     if (cmd == L"walk" || cmd == L"mft") {
         Engine e; auto v = std::make_shared<Volume>(); v->letter = L; vector<Batch> b; wstring err; double t0 = nowMs();

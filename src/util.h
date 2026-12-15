@@ -127,17 +127,29 @@ wstring lastErrorText(DWORD e);
 wstring appDataDir(bool local);
 const wstring& profileName();  // variable FILO_PROFILE : réglages, index et instance séparés (tests)
 
+// Langue de l'interface : le français si Windows est en français, l'anglais sinon (FILO_LANG=fr ou en pour forcer).
+bool english();
+bool hasTranslation(const wchar_t* fr);                        // pour les tests
+const wchar_t* tr(const wchar_t* fr);                          // texte affiché ; la table est dans lang.cpp
+wstring trf(const wchar_t* fr, std::initializer_list<wstring> a);  // « {} » remplacés dans l'ordre : trf(L"Ouvrir {} ?", {q(nom)})
+wstring q(const wstring& s);                                   // « nom » ou “name”
+wstring keysText(const wstring& k);                            // « Ctrl+Maj+E » -> « Ctrl+Shift+E »
+
 inline wstring extOf(wstring_view n) {  // extension en minuscules, sans le point
     size_t d = n.rfind(L'.');
     if (d == wstring_view::npos || d == 0 || d + 1 >= n.size()) return L"";
     return foldWide(n.substr(d + 1));
 }
 // Serveurs : « sftp:\\moi@hote:22\var\www ». Même forme qu'un chemin Windows, pour que parentOf, leafOf et joinPath s'appliquent.
-inline size_t remoteScheme(wstring_view p) { for (wstring_view s : {L"sftp:\\\\", L"ftps:\\\\", L"ftp:\\\\"}) if (p.size() > s.size() && !p.compare(0, s.size(), s)) return s.size(); return 0; }
-inline bool isRemote(wstring_view p) { return p.size() > 6 && (p[0] == L's' || p[0] == L'f') && remoteScheme(p); }
+// Une archive .zip est traitée comme un serveur : « zip:\\ » suivi du chemin de l'archive, ses « \ » remplacés par U+F05C.
+inline size_t remoteScheme(wstring_view p) { for (wstring_view s : {L"sftp:\\\\", L"ftps:\\\\", L"ftp:\\\\", L"zip:\\\\"}) if (p.size() > s.size() && !p.compare(0, s.size(), s)) return s.size(); return 0; }
+inline bool isRemote(wstring_view p) { return p.size() > 6 && (p[0] == L's' || p[0] == L'f' || p[0] == L'z') && remoteScheme(p); }
+inline bool isZip(wstring_view p) { return p.size() > 6 && !p.compare(0, 6, L"zip:\\\\"); }
 inline wstring remoteRoot(const wstring& p) { size_t s = remoteScheme(p); return s ? p.substr(0, p.find(L'\\', s)) : L""; }
+inline wstring zipFile(const wstring& p) { wstring f = remoteRoot(p).substr(6); for (auto& c : f) if (c == 0xF05C) c = L'\\'; return f; }  // l'archive elle-même
+inline wstring zipPath(wstring f) { for (auto& c : f) if (c == L'\\') c = 0xF05C; return L"zip:\\\\" + f; }
 inline wstring parentOf(const wstring& p) {
-    if (isRemote(p)) { size_t r = remoteRoot(p).size(), i = p.find_last_of(L'\\'); return p.size() <= r ? L"" : p.substr(0, std::max(i, r)); }
+    if (isRemote(p)) { size_t r = remoteRoot(p).size(), i = p.find_last_of(L'\\'); return p.size() > r ? p.substr(0, std::max(i, r)) : isZip(p) ? parentOf(zipFile(p)) : L""; }
     if (p.size() <= 3) return L"";
     size_t i = p.find_last_of(L'\\');
     if (i == wstring::npos) return L"";
