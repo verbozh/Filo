@@ -11,7 +11,7 @@ struct Scheme { wstring name; u32 panel, text; };
 struct Settings {
     wstring font = L"Segoe UI", mono = L"Cascadia Mono", startPath; int zoom = 100, monoSize = 12, row = 28;
     bool anim = true, round = true, system = false; int scheme = 3, light = 0, dark = 3, accent = 0x2E8BC9;
-    bool zebra = false; int inactive = 75; bool showExt = true, shortPaths = true, showHidden = false, showSystem = false, recentFirst = false, nearDates = true, updates = true;
+    bool zebra = false; int inactive = 75; bool showExt = true, shortPaths = true, showHidden = false, showSystem = false, recentFirst = false, nearDates = true, updates = true, driveBars = true;
     int folderSize = 0;             // 0 toujours, 1 disques locaux, 2 jamais
     bool onPress = false, oneClick = false, reverse = false;
     int charKey = 0;                // 0 aller au nom, 1 filtrer, 2 rien

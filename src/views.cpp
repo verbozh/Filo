@@ -68,12 +68,13 @@ static void drawSidebar(Win& w, Rect r) {
         bool o = ui->hover(h); Rect x = h.inset(16, 0); gfx.text(x, name, F_SMALL, o ? th.text : th.dim); if (o || closed) gfx.text(x, closed ? IC_RIGHT : IC_DOWN, F_ICON_S, th.faint, A_RIGHT); y += 28; return !closed;
     };
     auto entry = [&](int id, const wstring& name, const wstring& path, const Drive* d = nullptr, bool removable = false) {
-        const bool space = d && d->total; Rect e{r.x + 6, y, r.w - 10, space ? 42.f : 30.f}; y += e.h; bool on = (id >= 400 ? remoteRoot(t.path) == remoteRoot(path) : t.path == path) && !(path.empty() && t.searching()), h = ui->hover(e);
+        const bool space = d && d->total && cfg.driveBars; Rect e{r.x + 6, y, r.w - 10, space ? 42.f : 30.f}; y += e.h; bool on = (id >= 400 ? remoteRoot(t.path) == remoteRoot(path) : t.path == path) && !(path.empty() && t.searching()), h = ui->hover(e);
         if (on) gfx.fill(e.inset(0, 1), mix(th.bg, th.text, .09f), 6), gfx.fill({e.x, e.y + 8, 3, e.h - 16}, th.accent, 1.5f); else if (h) gfx.fill(e.inset(0, 1), th.hover, 6);
         Rect x = e.inset(10, 0); Rect ic = x.cutL(24); if (space) x.y += 4, x.h = 22;
         drawIcon(id >= 400 ? remoteRoot(path) : path, L"", true, {ic.x - 1, ic.y + (ic.h - 18) / 2, 18, 18});
         if (removable && h) { Rect c{e.r() - 26, e.y + 4, 22, 22}; if (ui->button(uid(&w, 21, id), c, IC_CLOSE)) { w.deferred.push_back([path] { toggleBookmark(path); }); ui->active = 0; return; } x.w -= 20; }
         gfx.text(x, name, F_UI, th.text);
+        if (d && d->total && !space) ui->tooltip(e, (d->full.empty() ? L"" : d->full + L"\n") + trf(L"{} libres sur {}", {fmtSize(d->free), fmtSize(d->total)}));
         if (space) {  // place utilisée ; les chiffres sont dans l'infobulle et sur l'accueil
             float used = 1 - (float)((double)d->free / d->total); Rect g{x.x, e.y + 29, x.w, 4}; gfx.fill(g, mix(th.bg, th.text, .16f), 2); g.w = std::max(4.f, g.w * used); gfx.fill(g, used > .9f ? th.danger : th.accent, 2); ui->tooltip(e, (d->full.empty() ? L"" : d->full + L"\n") + trf(L"{} libres sur {}", {fmtSize(d->free), fmtSize(d->total)}));
         }

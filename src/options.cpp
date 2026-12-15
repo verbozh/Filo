@@ -41,6 +41,7 @@ static const vector<Opt> OPTS = {
     {.k = OptK::Panel, .key = "", .name = L"Couleur de fond", .desc = L"Du thème personnel. Les autres teintes en découlent."},
     {.k = OptK::Text, .key = "", .name = L"Couleur du texte", .desc = L"Du thème personnel."},
     N(OptK::Accent, "accent", L"Couleur d'accent", L"Sélection, boutons actifs, panneau actif.", &Settings::accent, 0, 0xFFFFFF),
+    T("barres-lecteurs", L"Place utilisée des lecteurs", L"Barre sous chaque lecteur dans la barre latérale.", &Settings::driveBars),
     T("lignes-alternees", L"Lignes alternées", L"Teinte une ligne sur deux pour mieux les suivre.", &Settings::zebra),
     N(OptK::Slide, "panneau-inactif", L"Opacité des panneaux inactifs", L"Atténue les autres panneaux pour faire ressortir le panneau actif.", &Settings::inactive, 30, 100, 5, L" %"),
     T("extensions", L"Afficher les extensions", L"Montre « .pdf », « .xlsx »... à la fin des noms.", &Settings::showExt),
