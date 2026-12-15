@@ -53,7 +53,7 @@ struct Gfx {
     void line(float x0, float y0, float x1, float y1, Color c, float width = 1);
     // Renvoie la largeur dessinée. Coupe avec « … » si le texte dépasse.
     float text(Rect r, wstring_view s, Font f, Color c, Align a = A_LEFT);
-    void paragraph(Rect r, wstring_view s, Font f, Color c);
+    float paragraph(Rect r, wstring_view s, Font f, Color c, bool draw = true);  // texte sur plusieurs lignes ; renvoie sa hauteur
     float width(wstring_view s, Font f);
     int hitIndex(wstring_view s, Font f, float x);
     void image(const Image& im, Rect r, float alpha = 1);  // conserve les proportions

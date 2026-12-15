@@ -6,6 +6,7 @@
 //   filo-bench net N [6]      scan d'un lecteur réseau (lecture seule), avec 6 threads
 //   filo-bench notify Q       suivi par notifications sur Q:, un disque local d'essai (subst) traité comme un partage
 #include "../src/index.h"
+#include "../src/remote.h"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -20,7 +21,25 @@ static vector<wstring> find(Engine& e, const wchar_t* q, Sort s = Sort::Relevanc
     SearchReq r; r.text = q; r.sort = s; r.desc = desc; if (scope) r.scoped = true, r.scopeVol = 'C', r.scopeId = scope;
     SearchRes o; e.search(r, o); vector<wstring> v; for (u32 x : o.refs) v.push_back(o.vol(x).path(SearchRes::ent(x))); return v;
 }
+static void remote() {
+    Address a; wstring p, pw;
+    CHECK(fromUrl(L"sftp://moi:a%40b@Exemple.fr:2222/var//www/", p, pw) && p == L"sftp:\\\\moi@exemple.fr:2222\\var\\www" && pw == L"a@b" && serverPath(p) == "/var/www" && toUrl(p) == L"sftp://moi@exemple.fr:2222/var/www");
+    CHECK(addressOf(p, a) && a.proto == Proto::Sftp && a.user == L"moi" && a.host == L"exemple.fr" && portOf(a) == 2222 && rootOf(a) == remoteRoot(p));
+    CHECK(fromUrl(L"ftp://hote:21", p, pw) && p == L"ftp:\\\\hote" && serverPath(p) == "/" && fromUrl(L"FTPS://hote", p, pw) && addressOf(p, a) && a.proto == Proto::Ftps);
+    for (auto* u : {L"http://hote/", L"sftp://", L"sftp://-oProxyCommand=x/", L"sftp://-l@hote/", L"sftp://a\"b@hote/", L"sftp://hote:0/", L"sftp://hote:99999/", L"sftp://ho te/"}) CHECK(!fromUrl(u, p, pw));
+    CHECK(isRemote(L"sftp:\\\\h\\a") && !isRemote(L"C:\\a") && !isRemote(L"\\\\srv\\part") && parentOf(L"sftp:\\\\h\\a\\b") == L"sftp:\\\\h\\a" && parentOf(L"sftp:\\\\h\\a") == L"sftp:\\\\h" && parentOf(L"sftp:\\\\h").empty());
+    for (string n : {string("été"), string("a\\b"), string("\xE9t\xE9.txt"), string("\xff\\\x80")}) CHECK(nameToServer(nameFromServer(n)) == n && nameFromServer(n).find(L'\\') == wstring::npos);
+    CHECK(safeLocalName(nameFromServer("..\\..\\x.txt")).find(L'\\') == wstring::npos && safeLocalName(L"..") == L"__" && safeLocalName(L"a:b") == L"a_b" && safeLocalName(L"con.txt") == L"_con.txt" && safeLocalName(L"fin. ") == L"fin__" && safeLocalName(L"ok.txt") == L"ok.txt");
+    RItem i; CHECK(parseListLine("-rw-r--r--   1 moi  www   1234 Mar  5 09:07 un  nom.txt", i, 2026, 12) && i.name == "un  nom.txt" && i.size == 1234 && !i.dir && i.mode == 0644 && fmtDate(i.mtime).find(L"2026") != wstring::npos);
+    CHECK(parseListLine("drwxr-xr-x 2 moi 4096 Dec 31  2019 dossier", i, 2026, 1) && i.dir && i.name == "dossier" && !i.size); CHECK(parseListLine("lrwxrwxrwx 1 a b 9 Jan 1 2020 lien -> /etc", i, 2026, 1) && i.link && i.name == "lien");
+    CHECK(parseListLine("-rw-r--r-- 1 a b 1 Nov 5 09:07 x", i, 2026, 2) && fmtDate(i.mtime).find(L"2025") != wstring::npos);  // sans année : la plus récente
+    CHECK(parseListLine("01-31-24  10:33PM       <DIR>          Mes documents", i, 2026, 1) && i.dir && i.name == "Mes documents" && parseListLine("01-31-2024  10:33AM   42 a b.txt", i, 2026, 1) && i.size == 42 && i.name == "a b.txt");
+    for (string l : {string("total 12"), string(""), string("drwxr-xr-x 2 a b 1 Jan 1 2020 .."), string("-rw-r--r-- 1 a b 1 Jan 1 2020 ../x")}) CHECK(!parseListLine(l, i, 2026, 1));
+    CHECK(parseMlsdLine("type=file;size=7;modify=20240131103300;UNIX.mode=0640; a; b.txt", i) && i.name == "a; b.txt" && i.size == 7 && i.mode == 0640 && i.mtime && parseMlsdLine("Type=dir; d", i) && i.dir && !parseMlsdLine("type=cdir; .", i) && !parseMlsdLine("type=file; a/b", i));
+    CHECK(joinServer("/", "a") == "/a" && joinServer("/a", "b") == "/a/b" && parentServer("/a/b") == "/a" && parentServer("/a") == "/");
+}
 static void unit() {
+    remote();
     Engine e; auto v = std::make_shared<Volume>(); vector<Batch> b(2);
     add(b[0], 100, 5, L"Projets", 0, A_DIR); add(b[0], 101, 100, L"Élève.txt", 10); add(b[0], 102, 100, L"rapport final.PDF", 5000000);
     add(b[0], 103, 100, L"rapport.docx", 20); add(b[1], 104, 5, L"Windows", 0, A_DIR); add(b[1], 105, 104, L"rapport.log", 30);

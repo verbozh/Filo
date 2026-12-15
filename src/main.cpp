@@ -81,16 +81,18 @@ static LRESULT CALLBACK wndProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     case WM_SETTINGCHANGE: if (cfg.system && lp && !wcscmp((const wchar_t*)lp, L"ImmersiveColorSet")) applySettings(); break;
     case WM_ACTIVATE: if (LOWORD(wp) != WA_INACTIVE) { static double last = 0; if (nowMs() - last > 5000) last = nowMs(), refreshDrives(); } InvalidateRect(h, nullptr, FALSE); return 0;
     case WM_TIMER: {  // réveil périodique : ne redessine que s'il y a quelque chose à rattraper
-        if (IsIconic(h)) return 0; bool need = app.engine.scanning > 0; double now = nowMs(); u64 v = app.engine.version;
-        eachPanel(w->root.get(), [&](Panel& p) { Tab& t = p.tab(); if ((t.refreshAt && now >= t.refreshAt) || t.job || (t.viaIndex() ? t.resVersion != v : !t.path.empty() && t.sizeVersion != v) || (t.path.empty() && !t.searching() && hubStale())) need = true; });
+        const bool moving = serversTick(); if (IsIconic(h)) return 0; bool need = moving || app.engine.scanning > 0; double now = nowMs(); u64 v = app.engine.version;
+        eachPanel(w->root.get(), [&](Panel& p) { Tab& t = p.tab(); if ((t.refreshAt && now >= t.refreshAt) || t.job || (t.viaIndex() ? t.resVersion != v : t.list.letter && t.sizeVersion != v) || (t.path.empty() && !t.searching() && hubStale())) need = true; });
         if (w->overlay == Overlay::Palette && !w->pal.s.empty() && w->pal.s[0] != L'>' && w->palVersion != v && !w->palSel && app.indexTotal && w->palItems.empty()) fillPalette(*w), need = true;
         if (need) InvalidateRect(h, nullptr, FALSE); return 0; }
     case WM_APP_WAKE: if (wp == 2 || wp == 3) { auto* s = (wstring*)lp; toast(*w, *s, wp == 3); delete s; app.indexTotal = app.engine.total(); } return 0;
     case WM_DEVICECHANGE: if (wp == DBT_DEVICEARRIVAL || wp == DBT_DEVICEREMOVECOMPLETE || wp == DBT_DEVNODES_CHANGED) { refreshDrives(); std::thread([] { app.engine.rescanDrives(); }).detach(); } return TRUE;
     case WM_QUERYENDSESSION: saveSession(); app.engine.saveAll(); return TRUE;
-    case WM_CLOSE: saveSession(); if (app.wins.size() == 1) ShowWindow(h, SW_HIDE); DestroyWindow(h); return 0;
+    case WM_CLOSE:
+        if (wstring why; app.wins.size() == 1 && wp != 1 && serversBusy(why)) { auto a = std::make_shared<Ask>(); a->title = L"Quitter Filo ?"; a->text = why + L" Quitter maintenant l'interrompt."; a->buttons = {L"Quitter", L"Attendre"}; a->danger = true; a->done = [h](int b, const wstring&, bool) { if (!b) PostMessageW(h, WM_CLOSE, 1, 0); }; ask(a); return 0; }
+        saveSession(); if (app.wins.size() == 1) ShowWindow(h, SW_HIDE); DestroyWindow(h); return 0;
     case WM_DESTROY: RevokeDragDrop(h); return 0;
-    case WM_NCDESTROY: SetWindowLongPtrW(h, GWLP_USERDATA, 0); std::erase_if(app.wins, [&](auto& x) { return x.get() == w; }); if (app.wins.empty()) PostQuitMessage(0); return 0;
+    case WM_NCDESTROY: forgetWindow(w); SetWindowLongPtrW(h, GWLP_USERDATA, 0); std::erase_if(app.wins, [&](auto& x) { return x.get() == w; }); if (app.wins.empty()) PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, m, wp, lp);
 }
@@ -120,7 +122,7 @@ static void openRequest(const wstring& path) {  // lancement alors que Filo tour
 }
 static LRESULT CALLBACK wakeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     switch (m) {
-    case WM_APP_WAKE: if (wp == 1) { std::unique_ptr<vector<Drive>> d((vector<Drive>*)lp); app.drives = *d; } invalidateAll(); return 0;
+    case WM_APP_WAKE: if (wp == 1) { std::unique_ptr<vector<Drive>> d((vector<Drive>*)lp); app.drives = *d; } if (wp == 4) { std::unique_ptr<std::function<void()>> f((std::function<void()>*)lp); (*f)(); } invalidateAll(); return 0;
     case WM_APP_INDEX: app.indexPing = false; { u64 n = app.engine.total(); if (n != app.indexTotal || app.engine.scanning) app.indexTotal = n, invalidateAll(); } return 0;
     case WM_APP_FS: for (auto& w : app.wins) eachPanel(w->root.get(), [&](Panel& p) { for (auto& t : p.tabs) if (t->id == (int)wp && !t->refreshAt) { t->refreshAt = nowMs() + (t->subs.empty() ? 80 : 600); SetTimer(h, 7, t->subs.empty() ? 100 : 620, nullptr); } }); return 0;
     case WM_TIMER: KillTimer(h, wp); invalidateAll(); return 0;
@@ -131,6 +133,7 @@ static LRESULT CALLBACK wakeProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     int argc; wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (wchar_t pipe[200]; GetEnvironmentVariableW(L"FILO_ASK", pipe, 200)) return askpassMain(pipe, argc > 1 ? argv[1] : L"");  // ssh nous charge de poser une question
     if (argc >= 4 && !wcscmp(argv[1], L"--mft")) return mftHelperMain((wchar_t)towupper(argv[2][0]), argv[3]);
     wstring arg = argc > 1 ? argv[1] : L"";
     CreateMutexW(nullptr, FALSE, (L"Local\\" APP_NAME L"-instance" + profileName()).c_str());
@@ -144,10 +147,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     if (!gfx.init()) { MessageBoxW(nullptr, L"Impossible d'initialiser Direct3D 11.", APP_NAME, MB_ICONERROR); return 1; }
     app.engine.onChange = [] { if (!app.indexPing.exchange(true)) PostMessageW(wakeWnd, WM_APP_INDEX, 0, 0); };
     loadSettings(); applySettings(); imagesInit(); app.places = knownPlaces(); iconPlaces(app.places); refreshDrives();
-    if (!loadSession() && !(cfg.startup == 3 && loadLayout())) { wstring p = cfg.startup == 2 ? cfg.startPath : L""; createWindow(&p); }
+    loadSites(); app.restoring = true; bool restored = loadSession() || (cfg.startup == 3 && loadLayout()); app.restoring = false;
+    if (!restored) { wstring p = cfg.startup == 2 ? cfg.startPath : L""; createWindow(&p); }
     std::thread([] { app.engine.start(); }).detach();  // après la session : elle dit s'il faut indexer le réseau
     if (!arg.empty()) { Win* w = app.wins.back().get(); openTab(*w, *w->focus, arg); }
     MSG m; while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
-    app.engine.onChange = nullptr; app.engine.saveAll();
+    app.engine.onChange = nullptr; serversExit(); app.engine.saveAll();
     ExitProcess(0);  // les threads de fond n'ont rien à terminer proprement
 }

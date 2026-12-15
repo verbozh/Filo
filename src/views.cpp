@@ -40,7 +40,7 @@ static float matchText(Rect r, const wstring& s, const vector<wstring>& terms, F
     for (size_t i = 0; i < s.size();) { size_t e = i; while (e < s.size() && m[e] == m[i]) e++; float x = gfx.width(wstring_view(s).substr(0, i), f), w = gfx.width(wstring_view(s).substr(i, e - i), f); gfx.text({r.x + x, r.y, w + 2, r.h}, wstring_view(s).substr(i, e - i), f, m[i] ? hi : c); i = e; }
     return full;
 }
-static void drawIcon(const wstring& path, const wstring& ext, bool dir, Rect r, float a = 1) { if (auto* i = iconFor(path, ext, dir)) gfx.image(*i, r, a); }
+static void drawIcon(const wstring& path, const wstring& ext, bool dir, Rect r, float a = 1) { auto* s = dir ? siteOf(path) : nullptr; if (auto* i = iconFor(s && sitePath(*s) == path ? remoteRoot(path) : path, ext, dir)) gfx.image(*i, r, a); }
 
 // ================================================================ barre latérale
 static void drawSidebar(Win& w, Rect r) {
@@ -66,10 +66,10 @@ static void drawSidebar(Win& w, Rect r) {
         bool o = ui->hover(h); Rect x = h.inset(16, 0); gfx.text(x, name, F_SMALL, o ? th.text : th.dim); if (o || closed) gfx.text(x, closed ? IC_RIGHT : IC_DOWN, F_ICON_S, th.faint, A_RIGHT); y += 28; return !closed;
     };
     auto entry = [&](int id, const wstring& name, const wstring& path, const Drive* d = nullptr, bool removable = false) {
-        const bool space = d && d->total; Rect e{r.x + 6, y, r.w - 10, space ? 42.f : 30.f}; y += e.h; bool on = t.path == path && !(path.empty() && t.searching()), h = ui->hover(e);
+        const bool space = d && d->total; Rect e{r.x + 6, y, r.w - 10, space ? 42.f : 30.f}; y += e.h; bool on = (id >= 400 ? remoteRoot(t.path) == remoteRoot(path) : t.path == path) && !(path.empty() && t.searching()), h = ui->hover(e);
         if (on) gfx.fill(e.inset(0, 1), mix(th.bg, th.text, .09f), 6), gfx.fill({e.x, e.y + 8, 3, e.h - 16}, th.accent, 1.5f); else if (h) gfx.fill(e.inset(0, 1), th.hover, 6);
         Rect x = e.inset(10, 0); Rect ic = x.cutL(24); if (space) x.y += 4, x.h = 22;
-        drawIcon(path, L"", true, {ic.x - 1, ic.y + (ic.h - 18) / 2, 18, 18});
+        drawIcon(id >= 400 ? remoteRoot(path) : path, L"", true, {ic.x - 1, ic.y + (ic.h - 18) / 2, 18, 18});
         if (removable && h) { Rect c{e.r() - 26, e.y + 4, 22, 22}; if (ui->button(uid(&w, 21, id), c, IC_CLOSE)) { w.deferred.push_back([path] { toggleBookmark(path); }); ui->active = 0; return; } x.w -= 20; }
         gfx.text(x, name, F_UI, th.text);
         if (space) {  // place utilisée ; les chiffres sont dans l'infobulle et sur l'accueil
@@ -78,11 +78,18 @@ static void drawSidebar(Win& w, Rect r) {
         ui->dropZone(e, path);
         if (ui->clicked(uid(&w, 22, id), e)) goTo(w, path);
         if (ui->clicked(uid(&w, 22, id), e, 2)) goNewTab(w, path);
+        if (id < 400) return; if (online(path)) gfx.fill({e.r() - 16, e.y + e.h / 2 - 3, 6, 6}, th.accent, 3); ui->tooltip(e, toUrl(remoteRoot(path)) + (online(path) ? L", connecté" : L""));
+        if (ui->clicked(uid(&w, 23, id), e, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, id, mx, my] { serverMenu(w, id - 400, mx, my); }); }
     };
     entry(1, L"Accueil", L""); y += 6;
     if (!app.bookmarks.empty()) { if (section(L"Signets", 1)) { int i = 0; for (auto& b : app.bookmarks) entry(100 + i++, showLeaf(b), b, nullptr, true); } y += 4; }
-    if (section(L"Emplacements", 4)) { int i = 0; for (auto& p : app.places) entry(300 + i++, p.name, p.path); }
+    if (section(L"Emplacements", 4)) { int i = 0; for (auto& p : app.places) if (!isProfile(p)) entry(300 + i++, p.name, p.path); }
     y += 4; if (section(L"Disques", 2)) { int i = 0; for (auto& d : app.drives) entry(200 + i++, d.label, d.path, &d); }
+    y += 4; if (section(L"Serveurs", 8)) {
+        for (int i = 0; i < (int)sites.size(); i++) entry(400 + i, showLeaf(rootOf(sites[i].at)), sitePath(sites[i]));
+        Rect e{r.x + 6, y, r.w - 10, 30}; y += 30; bool h = ui->hover(e); if (h) gfx.fill(e.inset(0, 1), th.hover, 6); Rect x = e.inset(10, 0); gfx.text(x.cutL(24), IC_ADD, F_ICON_S, h ? th.text : th.faint); gfx.text(x, L"Ajouter un serveur", F_UI, h ? th.text : th.dim);
+        if (ui->clicked(uid(&w, 24), e)) w.deferred.push_back([&w] { editServer(w, -1); });
+    }
     float ch = y - y0 + 10; ui->unclip();
     ui->scrollbar(uid(&w, 12), {r.r() - 8, r.y, 8, r.h}, ch, r.h, w.sideTarget, w.sideScroll); w.sideScroll = ui->smooth(w.sideScroll, w.sideTarget);
 }
@@ -138,7 +145,7 @@ static void drawTabs(Win& w, Panel& p, Rect r, float W) {
         if (ui->clicked(uid(&t, 3, 1), b, 1)) { float mx = b.x, my = b.b() + 2; w.deferred.push_back([&w, &p, i, mx, my] { tabMenu(w, p, i, mx, my); }); }
         if (ui->clicked(uid(&t, 3), b, 2)) w.deferred.push_back([&w, &p, i] { closeTab(w, p, i); });
         if (ui->dragging(id) && !app.drag.on && std::abs(ui->in.mx - ui->pressX) + std::abs(ui->in.my - ui->pressY) > 8) { app.drag.from = &p; app.drag.idx = i; app.drag.on = true; app.drag.win = &w; }
-        ui->dropZone(b, t.path); if (!t.path.empty() && !close) ui->tooltip(b, t.path);
+        ui->dropZone(b, t.path); if (!t.path.empty() && !close) ui->tooltip(b, toUrl(t.path));
     }
     Rect add{x, r.y + by, 28, 28}; if (add.r() < r.r()) { if (ui->button(uid(&p, 4), add, IC_ADD)) w.deferred.push_back([&w, &p] { wstring q = cfg.newTab ? p.tab().path : L""; p.cur = (int)p.tabs.size() - 1; openTab(w, p, q); }); ui->tooltip(add, L"Nouvel onglet (Ctrl+T)"); x += 36; }
     if (top) ui->caption.push_back({x, r.y, std::max(0.f, r.r() - x), r.h});
@@ -156,7 +163,7 @@ static void drawToolbar(Win& w, Panel& p, Tab& t, Rect r) {
     bool sf = ui->focus == uid(&t, 5); float sw = std::clamp(r.w * (sf || t.searching() ? .46f : .28f), 130.f, sf || t.searching() ? 420.f : 240.f);
     if (hub) t.everywhere = true; else {
     Rect s = x.cutR(sw); x.cutR(6);
-    if (!t.path.empty() && r.w > 380) { Rect b = x.cutR(30); if (ui->button(uid(&t, 13), b, IC_FLAT, {}, t.flat)) w.deferred.push_back([&w, &t] { setFlat(w, t, !t.flat); }); ui->tooltip(b, t.flat ? L"Revenir au dossier (Ctrl+Maj+E)" : L"Tous les fichiers des sous-dossiers, dans une seule liste (Ctrl+Maj+E)"); x.cutR(6); }
+    if (!t.path.empty() && !isRemote(t.path) && r.w > 380) { Rect b = x.cutR(30); if (ui->button(uid(&t, 13), b, IC_FLAT, {}, t.flat)) w.deferred.push_back([&w, &t] { setFlat(w, t, !t.flat); }); ui->tooltip(b, t.flat ? L"Revenir au dossier (Ctrl+Maj+E)" : L"Tous les fichiers des sous-dossiers, dans une seule liste (Ctrl+Maj+E)"); x.cutR(6); }
     // --- recherche
     gfx.fill(s, th.field, 6); gfx.stroke(s, sf ? th.accent : th.line, 6); Rect q = s; gfx.text(q.cutL(28), IC_SEARCH, F_ICON_S, sf ? th.accent : th.dim, A_CENTER);
     if (t.searching()) { Rect c = q.cutR(24); if (ui->button(uid(&t, 12), c.inset(2, 4), IC_CLOSE)) { t.query.set(L""); runSearch(t, true); } }
@@ -178,14 +185,14 @@ static void drawToolbar(Win& w, Panel& p, Tab& t, Rect r) {
         int k = ui->edit(pid, a, t.pathEdit, L"Chemin d'un dossier ou d'un fichier");
         if (k & E_ENTER) {
             wstring v = t.pathEdit.s; t.editPath = false; ui->focus = 0;
-            w.deferred.push_back([&w, &t, v] { wchar_t b[4096]; wstring f = ExpandEnvironmentStringsW(v.c_str(), b, 4096) ? b : v; while (!f.empty() && (f.back() == L'"' || f.back() == L' ')) f.pop_back(); while (!f.empty() && (f[0] == L'"' || f[0] == L' ')) f.erase(0, 1);
+            w.deferred.push_back([&w, &t, v] { if (wstring u, pw; v.find(L"://") != wstring::npos && fromUrl(v, u, pw)) { navigate(t, v); return; } wchar_t b[4096]; wstring f = ExpandEnvironmentStringsW(v.c_str(), b, 4096) ? b : v; while (!f.empty() && (f.back() == L'"' || f.back() == L' ')) f.pop_back(); while (!f.empty() && (f[0] == L'"' || f[0] == L' ')) f.erase(0, 1);
                 DWORD at = GetFileAttributesW(f.c_str()); if (f.empty()) navigate(t, L""); else if (at == INVALID_FILE_ATTRIBUTES) toast(w, L"Introuvable : " + f, true);
                 else if (at & FILE_ATTRIBUTE_DIRECTORY) navigate(t, f); else { navigate(t, parentOf(f)); t.wantSelect = {leafOf(f)}; refresh(t); } });
         } else if (k & (E_ESC | E_BLUR)) t.editPath = false, ui->focus = ui->focus == pid ? 0 : ui->focus;
         return;
     }
     if (ui->hover(a)) gfx.fill(a, fade(th.hover, .8f), 6); a = a.inset(4, 0); ui->clip(a); bool used = false;
-    struct Seg { wstring name, path; }; vector<Seg> seg; for (wstring c = t.path; !c.empty(); c = parentOf(c)) { seg.push_back({showLeaf(c), c}); if (cfg.shortPaths && !app.places.empty() && same(c, app.places[0].path)) break; }  // le dossier personnel suffit comme point de départ
+    struct Seg { wstring name, path; }; vector<Seg> seg; for (wstring c = t.path; !c.empty(); c = parentOf(c)) { if (!isRemote(c) || !c.ends_with(L"\\~")) seg.push_back({showLeaf(c), c}); if (cfg.shortPaths && !app.places.empty() && same(c, app.places[0].path)) break; }  // le dossier personnel suffit comme point de départ
     for (auto& g : seg) if (g.name.size() == 3 && g.name[1] == L':') g.name.pop_back();
     if (t.flat && !seg.empty()) seg[0].name += L" […]"; std::reverse(seg.begin(), seg.end()); size_t first = 0; float tot = 0; vector<float> wd; for (auto& g : seg) { wd.push_back(gfx.width(g.name, F_UI) + 12); tot += wd.back() + 14; }
     if (tot > a.w && seg.size() > 1) {  // place comptée : on abrège les dossiers parents, puis on masque les premiers
@@ -193,12 +200,12 @@ static void drawToolbar(Win& w, Panel& p, Tab& t, Rect r) {
         for (size_t i = 0; i + 1 < seg.size(); i++) wd[i] = std::max(std::min(wd[i], 38.f), wd[i] * k), tot += wd[i];
     }
     while (tot + (first ? 26 : 0) > a.w + 1 && first + 1 < seg.size()) tot -= wd[first++] + 14;
-    auto crumb = [&](int id, Rect b, const wstring& path, bool last) { bool h = ui->hover(b); if (h) gfx.fill(b.inset(0, 3), fade(th.hover, 1.6f), 5); ui->dropZone(b, path); if (ui->hover(b) && (ui->in.pressed[0] || ui->in.pressed[2])) used = true; if (ui->clicked(uid(&t, 30, id), b)) { if (last && t.flat) w.deferred.push_back([&w, &t] { setFlat(w, t, false); }); else if (last) { t.editPath = true; t.pathEdit.set(t.path, true); ui->focus = pid; } else w.deferred.push_back([&t, path] { navigate(t, path); }); } if (ui->clicked(uid(&t, 30, id), b, 2)) goNewTab(w, path); };
-    if (first) { Rect more = a.cutL(26); crumb(-1, more, seg[first - 1].path, false); gfx.text(more, IC_MORE, F_ICON, th.dim, A_CENTER); ui->tooltip(more, seg[first - 1].path); }  // dossiers parents masqués faute de place
+    auto crumb = [&](int id, Rect b, const wstring& path, bool last) { bool h = ui->hover(b); if (h) gfx.fill(b.inset(0, 3), fade(th.hover, 1.6f), 5); ui->dropZone(b, path); if (ui->hover(b) && (ui->in.pressed[0] || ui->in.pressed[2])) used = true; if (ui->clicked(uid(&t, 30, id), b)) { if (last && t.flat) w.deferred.push_back([&w, &t] { setFlat(w, t, false); }); else if (last) { t.editPath = true; t.pathEdit.set(toUrl(t.path), true); ui->focus = pid; } else w.deferred.push_back([&t, path] { navigate(t, path); }); } if (ui->clicked(uid(&t, 30, id), b, 2)) goNewTab(w, path); };
+    if (first) { Rect more = a.cutL(26); crumb(-1, more, seg[first - 1].path, false); gfx.text(more, IC_MORE, F_ICON, th.dim, A_CENTER); ui->tooltip(more, toUrl(seg[first - 1].path)); }  // dossiers parents masqués faute de place
     for (size_t i = first; i < seg.size(); i++) { if (i) gfx.text(a.cutL(14), IC_RIGHT, F_ICON_S, th.faint, A_CENTER); bool last = i + 1 == seg.size(); Rect b = a.cutL(std::min(wd[i], a.w)); crumb((int)i, b, seg[i].path, last); if (gfx.width(seg[i].name, F_UI) > b.w) ui->tooltip(b, seg[i].name); gfx.text(b.inset(std::max(0.f, std::min(5.f, (wd[i] - gfx.width(seg[i].name, F_UI)) / 2)), 0), seg[i].name, F_UI, last ? th.text : th.dim, A_CENTER); }
     if (seg.empty()) gfx.text(a.inset(4, 0), hub ? L"Accueil" : L"Tous les disques", F_UI, th.text);
     ui->unclip();
-    if (!used && ui->clicked(uid(&t, 31), x)) { t.editPath = true; t.pathEdit.set(t.path, true); ui->focus = pid; }
+    if (!used && ui->clicked(uid(&t, 31), x)) { t.editPath = true; t.pathEdit.set(toUrl(t.path), true); ui->focus = pid; }
 }
 
 // ================================================================ lignes : souris et clavier
@@ -413,17 +420,20 @@ static void drawHome(Win& w, Tab& t, Rect r) {
     auto act = [&](Rect b, const wstring& p, bool dir, int kind) {  // kind : 0 repère, 1 dossier récent, 2 fichier récent, 3 fichier modifié, 4 signet
         int n = id++; if (dir) ui->dropZone(b, p);
         if (ui->clicked(uid(&t, 60, n), b)) w.deferred.push_back([&w, &t, p, dir] { if (dir) navigate(t, p); else openFile(w, p); }); if (dir && ui->clicked(uid(&t, 60, n), b, 2)) goNewTab(w, p);
-        if (ui->clicked(uid(&t, 62, n), b, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, &t, p, dir, kind, mx, my] {
+        if (kind >= 0 && ui->clicked(uid(&t, 62, n), b, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, &t, p, dir, kind, mx, my] {
             Win* W = &w; Tab* T = &t; vector<MenuItem> m; m.push_back({L"", L"Ouvrir", L"", [=] { if (dir) navigate(*T, p); else openFile(*W, p); }}); if (dir) m.push_back({IC_ADD, L"Ouvrir dans un nouvel onglet", L"Clic milieu", [=] { openTab(*W, *W->focus, p); }});
             if (p.size() > 3) m.push_back({IC_FOLDER, L"Afficher dans son dossier", L"", [=] { navigate(*T, parentOf(p)); T->wantSelect = {leafOf(p)}; refresh(*T); }});
             if (dir && p.size() > 3 && kind != 4) { bool mark = isBookmark(p); m.push_back({mark ? IC_STARF : IC_STAR, mark ? L"Retirer des signets" : L"Ajouter aux signets", L"", [=] { toggleBookmark(p); }}); }
             if (kind && kind != 3) { m.push_back({.sep = true}); m.push_back({IC_CLOSE, kind == 4 ? L"Retirer des signets" : L"Retirer des récents", L"", [=] { if (kind == 4) toggleBookmark(p); else std::erase_if(dir ? app.recents : app.recentFiles, [&](auto& r) { return same(r, p); }); }}); } openMenu(w, std::move(m), mx, my); }); } };
     auto grid = [&](size_t n, float min, float h, auto draw) { int c = std::max(1, (int)((WD + GAP) / (min + GAP))); c = std::max(1, std::min(c, (int)std::max<size_t>(n, 4))); float cw = (WD + GAP) / c; for (size_t i = 0; i < n; i++) { Rect b{L + (i % c) * cw, y + (i / c) * (h + GAP), cw - GAP, h}; if (b.b() > r.y && b.y < r.b()) { bool o = ui->hover(b); gfx.fill(b, o ? fade(th.hover, 1.9f) : fade(th.hover, .8f), 8); draw(i, b); } else id++; } y += std::ceil((float)n / c) * (h + GAP) + 18; };
     // --- accès rapide : signets, puis dossiers personnels
-    vector<std::pair<Place, int>> quick; for (auto& b : app.bookmarks) quick.push_back({{showLeaf(b), b}, 4}); for (auto& p : app.places) if (!isBookmark(p.path)) quick.push_back({p, 0});
+    vector<std::pair<Place, int>> quick; for (auto& b : app.bookmarks) quick.push_back({{showLeaf(b), b}, 4}); for (auto& p : app.places) if (!isProfile(p) && !isBookmark(p.path)) quick.push_back({p, 0});
     title(L, y, L"Accès rapide"); const float QH = WD < 364 ? 40.f : 54.f; grid(quick.size(), 178, QH, [&](size_t i, Rect b) {
         auto& [p, kind] = quick[i]; Rect x = b.inset(12, 0); Rect ic = x.cutL(40); drawIcon(p.path, L"", true, {ic.x, ic.y + (QH - 30) / 2, 30, 30}); auto z = hub.sizes.find(p.path); wstring sub = z != hub.sizes.end() ? z->second : L"";
-        if (sub.empty() || QH < 50) gfx.text(x, p.name, F_UI, th.text); else gfx.text({x.x, b.y + 9, x.w, 19}, p.name, F_UI, th.text), gfx.text({x.x, b.y + 27, x.w, 17}, sub, F_SMALL, th.faint); ui->tooltip(b, p.path); act(b, p.path, true, kind); });
+        if (sub.empty() || QH < 50) gfx.text(x, p.name, F_UI, th.text); else gfx.text({x.x, b.y + 9, x.w, 19}, p.name, F_UI, th.text), gfx.text({x.x, b.y + 27, x.w, 17}, sub, F_SMALL, th.faint); ui->tooltip(b, toUrl(p.path)); act(b, p.path, true, kind); });
+    if (!sites.empty()) { title(L, y, L"Serveurs"); grid(sites.size(), 178, 54, [&](size_t i, Rect b) {
+        auto& s = sites[i]; wstring p = sitePath(s); Rect x = b.inset(12, 0); Rect ic = x.cutL(40); drawIcon(rootOf(s.at), L"", true, {ic.x, ic.y + 12, 30, 30}); gfx.text({x.x, b.y + 9, x.w, 19}, showLeaf(rootOf(s.at)), F_UI, th.text); gfx.text({x.x, b.y + 27, x.w, 17}, s.at.proto == Proto::Sftp ? L"SFTP" : s.at.proto == Proto::Ftps ? L"FTPS" : L"FTP", F_SMALL, th.faint);
+        ui->tooltip(b, toUrl(rootOf(s.at))); if (ui->clicked(uid(&t, 63, (int)i), b, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, i, mx, my] { serverMenu(w, (int)i, mx, my); }); } act(b, p, true, -1); }); }
     title(L, y, L"Disques"); grid(app.drives.size(), 216, 70, [&](size_t i, Rect b) {
         auto& d = app.drives[i]; Rect x = b.inset(12, 0); Rect ic = x.cutL(40); drawIcon(d.path, L"", true, {ic.x, ic.y + 20, 30, 30}); gfx.text({x.x, b.y + 9, x.w, 19}, d.label, F_UI, th.text); double used = d.total ? 1 - (double)d.free / d.total : 0; bool low = d.total && used > .9;
         if (d.total) { Rect g{x.x, b.y + 33, x.w, 5}; gfx.fill(g, mix(th.panel, th.text, .14f), 2.5f); gfx.fill({g.x, g.y, std::max(5.f, g.w * (float)used), g.h}, low ? th.danger : th.accent, 2.5f); gfx.text({x.x, b.y + 43, x.w, 17}, fmtSize(d.free) + L" libres sur " + fmtSize(d.total), F_SMALL, low ? th.danger : th.faint); }
@@ -438,7 +448,7 @@ static void drawHome(Win& w, Tab& t, Rect r) {
         for (auto& l : b.v) {
             Rect q{x0 - 8, at[c], w0 + 16, LH}; at[c] += LH; if (q.b() < r.y || q.y > r.b()) { id++; continue; } if (ui->hover(q)) gfx.fill(q, th.hover, 6); Rect x = q.inset(8, 0), ic = x.cutL(34); drawIcon(l.path, dir ? L"" : extOf(l.path), dir, {ic.x, ic.y + 9, 24, 24});
             wstring n = dir ? showLeaf(l.path) : cfg.showExt && extOf(l.path) != L"lnk" && extOf(l.path) != L"url" ? leafOf(l.path) : withoutExt(leafOf(l.path)), sub = shortPath(parentOf(l.path), true), when = l.at ? fmtWhen(l.at) : L""; gfx.text({x.x, q.y + 4, x.w, 18}, n, F_UI, th.text);
-            Rect u{x.x, q.y + 21, x.w, 17}; if (!when.empty()) { gfx.text(u.cutR(gfx.width(when, F_SMALL) + 8), when, F_SMALL, th.faint, A_RIGHT); } gfx.text(u, sub, F_SMALL, th.faint); ui->tooltip(q, l.path); act(q, l.path, dir, b.kind);
+            Rect u{x.x, q.y + 21, x.w, 17}; if (!when.empty()) { gfx.text(u.cutR(gfx.width(when, F_SMALL) + 8), when, F_SMALL, th.faint, A_RIGHT); } gfx.text(u, sub, F_SMALL, th.faint); ui->tooltip(q, toUrl(l.path)); act(q, l.path, dir, b.kind);
         }
         at[c] += 18;
     }
@@ -460,11 +470,15 @@ static void drawPanel(Win& w, Panel& p, Rect r, float W) {
     if (home) drawHome(w, t, r);
     else if (n) { if (t.view == View::Grid) drawGrid(w, t, r); else if (t.view == View::Details) drawDetails(w, t, r); else drawList(w, t, r, t.view == View::Columns); }
     else {
-        t.viewH = 0; backgroundInput(w, t, r, [](int) { return Rect{}; });
+        t.viewH = 0; if (!t.list.offline && t.list.errText.empty()) backgroundInput(w, t, r, [](int) { return Rect{}; });
         if (!t.kinds.empty() && (t.res || t.loaded)) msg(IC_FILTER, L"Aucun élément de ce type", L"Échap pour retirer le filtre");
         else if (t.flat && !t.searching()) { if (t.res) msg(IC_FOLDER, L"Aucun fichier dans ce dossier ni dans ses sous-dossiers", L""); else ui->anim = true; }
         else if (t.searching()) { if (scan) msg(IC_REFRESH, L"Premier scan du disque en cours", fmtCount(app.engine.scanned()) + L" éléments trouvés, la recherche sera prête dans quelques secondes"); else if (t.res || (!t.everywhere && t.loaded)) msg(IC_SEARCH, L"Aucun résultat", t.flat ? L"Échap pour revoir tous les fichiers" : t.everywhere || t.path.empty() ? L"Essayez ext:pdf, taille:>10mo ou date:semaine" : L"Cliquez sur « Ici » pour étendre la recherche à tous les disques"); }
-        else if (!t.loaded) { if (nowMs() - t.jobAt > 200) msg(IC_REFRESH, L"Chargement...", L""); else ui->anim = true; }
+        else if (!t.loaded) { if (nowMs() - t.jobAt > 200) msg(IC_REFRESH, isRemote(t.path) && !online(t.path) ? L"Connexion à " + showLeaf(remoteRoot(t.path)) + L"..." : wstring(L"Chargement..."), L""); else ui->anim = true; }
+        else if (t.list.offline || !t.list.errText.empty()) {  // serveur : pas encore connecté, ou connexion perdue
+            const bool fresh = t.list.errText.empty(); wstring e = t.list.errText; if (!e.empty()) e[0] = (wchar_t)towupper(e[0]); msg(fresh ? IC_GLOBE : IC_INFO, fresh ? L"Non connecté à " + showLeaf(remoteRoot(t.path)) : t.list.offline ? L"Pas de connexion à " + showLeaf(remoteRoot(t.path)) : wstring(L"Impossible d'ouvrir ce dossier"), L"");
+            float tw = std::min(r.w - 40, 520.f), eh = e.empty() ? 0 : gfx.paragraph({0, 0, tw, 0}, e, F_SMALL, th.faint, false), ey = r.y + r.h * .36f + 66; if (eh) { float lw = std::min(tw, gfx.width(e, F_SMALL) + 2); gfx.paragraph({r.x + (r.w - lw) / 2, ey, lw, eh}, e, F_SMALL, th.faint); }
+            const wchar_t* l = fresh ? L"Se connecter" : L"Réessayer"; float bw = gfx.width(l, F_UI) + 32; if (ui->button(uid(&t, 74), {r.x + (r.w - bw) / 2, ey + eh + 12, bw, 30}, nullptr, l, false, true, fresh)) w.deferred.push_back([&t] { refresh(t); }); }
         else if (t.list.err) msg(IC_INFO, L"Impossible d'ouvrir ce dossier", lastErrorText(t.list.err));
         else msg(IC_FOLDER, L"Dossier vide", L"");
     }
@@ -516,9 +530,10 @@ static void drawInspector(Win& w, Rect r, bool bottom) {
         if (!c) gfx.text(b, lines ? L"Fichier vide" : L"Dossier vide", F_SMALL, th.faint, A_CENTER);
         ui->unclip(); ui->scrollbar(uid(&w, 60), {r.r() - 9, r.y + 2, 8, r.h - 4}, c * lh, b.h, w.prevTarget, w.prevScroll); w.prevScroll = ui->smooth(w.prevScroll, w.prevTarget);
     } else if (!row.isDir) { if (auto* im = thumbFor(row.path, row.mtime, 768)) gfx.image(*im, r.inset(4)); else if (!done) {} else drawIcon(row.path, row.ext, false, {r.x + r.w / 2 - 32, r.y + r.h / 2 - 32, 64, 64}); }
-    info.cutT(8); gfx.text(info.cutT(24), row.alias.empty() ? row.name : row.alias, F_BOLD, th.text); { Rect l = info.cutT(20); gfx.text(l, shortPath(row.dir, true), F_SMALL, th.faint); ui->tooltip(l, row.dir); }
+    info.cutT(8); gfx.text(info.cutT(24), row.alias.empty() ? row.name : row.alias, F_BOLD, th.text); { Rect l = info.cutT(20); gfx.text(l, shortPath(row.dir, true), F_SMALL, th.faint); ui->tooltip(l, toUrl(row.dir)); }
     auto kv = [&](const wchar_t* k, const wstring& v) { if (v.empty()) return; Rect l = info.cutT(20); gfx.text(l.cutL(72), k, F_SMALL, th.faint); gfx.text(l, v, F_SMALL, th.text); };
     if (t.sel.size() > 1) kv(L"Sélection", plural(t.sel.size(), L"élément", L"éléments") + L", " + fmtSize(t.selBytes));
+    if (row.mode) kv(L"Droits", modeText(row.mode) + (row.link ? L" (lien)" : L""));
     if (row.sized) kv(L"Taille", fmtSize(row.size) + (row.isDir ? L"" : L" (" + fmtCount(row.size) + L" o)")); if (row.isDir && row.sized) kv(L"Contient", plural(row.files, L"fichier", L"fichiers")); kv(L"Modifié", fmtDate(row.mtime));
 }
 
@@ -532,7 +547,7 @@ static void drawPaletteBox(Win& w, float W, float H) {
     ui->sheet(b, th.line);
     // --- clavier
     auto toggleSec = [&](int s) { app.palClosed ^= 1 << s; float keep = w.palTarget; fillPalette(w); for (int i = 0; i < (int)w.palItems.size(); i++) if (w.palItems[i].sec == s) w.palSel = i; w.palTarget = keep; };
-    auto expand = [&](int i) { if (i < 0 || i >= n) return; PalItem it = w.palItems[i]; if (it.sec >= 0) toggleSec(it.sec); else if (it.dir && !it.path.empty()) palGo(w, it.path + (it.path.back() == L'\\' ? L"" : L"\\")); };
+    auto expand = [&](int i) { if (i < 0 || i >= n) return; PalItem it = w.palItems[i]; if (it.sec >= 0) toggleSec(it.sec); else if (it.dir && !it.path.empty() && !isRemote(it.path)) palGo(w, it.path + (it.path.back() == L'\\' ? L"" : L"\\")); };
     int mv = in.key == VK_DOWN ? 1 : in.key == VK_UP && !in.mods ? -1 : in.key == VK_NEXT ? 10 : in.key == VK_PRIOR ? -10 : 0; if (mv) { in.key = 0; if (n) w.palSel = std::abs(mv) == 1 ? (w.palSel + mv + n) % n : std::clamp(w.palSel + mv, 0, n - 1); w.palReveal = true; }
     if (in.key == VK_TAB && !(in.mods & M_CTRL)) { bool up = in.mods & M_SHIFT; in.key = 0; if (up) palUp(w); else expand(w.palSel); return; }
     if (in.mods == M_ALT && (in.key == VK_LEFT || in.key == VK_RIGHT || in.key == VK_UP)) { int k = in.key; in.key = 0; if (k == VK_UP) palUp(w); else palStep(w, k == VK_LEFT ? -1 : 1); return; }
@@ -649,18 +664,18 @@ static void drawCaption(Win& w, float W) {
     }
 }
 void drawWindow(Win& w, float W, float H) {
-    app.drag.over = nullptr; app.drag.zone = -1; app.carry.over = nullptr; app.carry.zone = -1; const bool carrying = app.carry.on && !app.carry.ole && app.carry.win == &w; if (carrying) ui->extDrag = true; Rect r{0, 0, W, H}; bool over = w.overlay != Overlay::None; if (over) ui->nextTop = ui->topLayer = w.overlay == Overlay::Options && w.optPop >= 0 ? 2 : 1;
+    app.drag.over = nullptr; app.drag.zone = -1; app.carry.over = nullptr; app.carry.zone = -1; const bool carrying = app.carry.on && !app.carry.ole && app.carry.win == &w; if (carrying) ui->extDrag = true; Rect r{0, 0, W, H}; pumpAsks(w); bool over = w.overlay != Overlay::None; if (over) ui->nextTop = ui->topLayer = w.overlay == Overlay::Options && w.optPop >= 0 ? 2 : 1;
     if (w.overlay != w.lastOverlay) w.lastOverlay = w.overlay, w.overlayAt = nowMs();
     float sw = std::min(w.sideW, W * .5f), iw = std::min(w.inspW, W * .5f);
     if (w.sidebar) { Rect s = r.cutL(sw), g = r.cutL(EDGE - 2); if (splitter(uid(&w, 3), g, true)) w.sideW = std::clamp(ui->in.mx, 140.f, 460.f); drawSidebar(w, s); } else r.cutL(EDGE);
-    r.cutR(EDGE); r.cutB(EDGE);
+    r.cutR(EDGE); r.cutB(EDGE); if (float h = transfersHeight()) { drawTransfers(w, r.cutB(h)); r.cutB(EDGE); }
     bool ib = w.inspector && (cfg.inspector == 2 || (!cfg.inspector && r.w < 760));  // étroit : l'inspecteur passe en bas
     if (ib) { Rect s = r.cutB(std::min(w.inspH, H * .6f)), g = r.cutB(EDGE); if (splitter(uid(&w, 5), g, false)) w.inspH = std::clamp(H - ui->in.my, 120.f, H * .6f); drawInspector(w, s, true); }
     else if (w.inspector) { Rect s = r.cutR(iw), g = r.cutR(EDGE); if (splitter(uid(&w, 4), g, true)) w.inspW = std::clamp(W - ui->in.mx, 200.f, W * .6f); drawInspector(w, s, false); }
     drawNode(w, *w.root, r, W); drawCaption(w, W);
     if (over) {  // ouverture en fondu
         float a = cfg.anim ? (float)std::min(1.0, (nowMs() - w.overlayAt + 16) / 110) : 1; bool soft = a < 1 && gfx.on; if (a < 1) ui->anim = true; if (soft) gfx.pushAlpha(a); ui->layer = 1;
-        switch (w.overlay) { case Overlay::Palette: drawPaletteBox(w, W, H); break; case Overlay::Menu: drawMenuBox(w, W, H); break; case Overlay::Options: drawOptions(w, W, H); break; case Overlay::Zoom: drawZoomBox(w, W, H); break; case Overlay::Kinds: drawKindsBox(w, W, H); break; default: drawBatch(w, W, H); }
+        switch (w.overlay) { case Overlay::Palette: drawPaletteBox(w, W, H); break; case Overlay::Menu: drawMenuBox(w, W, H); break; case Overlay::Options: drawOptions(w, W, H); break; case Overlay::Zoom: drawZoomBox(w, W, H); break; case Overlay::Kinds: drawKindsBox(w, W, H); break; case Overlay::Server: drawServer(w, W, H); break; case Overlay::Ask: drawAsk(w, W, H); break; default: drawBatch(w, W, H); }
         if (soft) gfx.popAlpha();
     }
 
@@ -690,7 +705,7 @@ void drawWindow(Win& w, float W, float H) {
         static const wchar_t* side[] = {L"Ouvrir à gauche", L"Ouvrir à droite", L"Ouvrir en haut", L"Ouvrir en bas", L"Ouvrir dans un nouvel onglet", L"Ouvrir dans un nouvel onglet"};
         wstring title = c.files.size() == 1 ? showLeaf(c.files[0]) : plural(c.files.size(), c.dirs ? L"dossier" : L"élément", c.dirs ? L"dossiers" : L"éléments"); POINT s;
         dragLabel(W, H, c.files[0], c.dirs ? L"" : extOf(c.files[0]), c.dirs, title, c.zone >= 0 ? side[c.zone] : e ? (e == DROPEFFECT_MOVE ? L"Déplacer vers " : L"Copier vers ") + showLeaf(ui->dropPath) : c.dirs ? L"Choisissez où l'ouvrir" : L"Choisissez un dossier", c.zone >= 0 || e);
-        if (in.down[0] && GetKeyState(VK_LBUTTON) < 0 && GetCursorPos(&s) && GetAncestor(WindowFromPoint(s), GA_ROOT) != w.h) {  // sorti de la fenêtre : Windows prend le relais
+        if (!isRemote(c.files[0]) && in.down[0] && GetKeyState(VK_LBUTTON) < 0 && GetCursorPos(&s) && GetAncestor(WindowFromPoint(s), GA_ROOT) != w.h) {  // sorti de la fenêtre : Windows prend le relais
             c.ole = true; ui->dropOk = false; auto ref = [](Color x) { return RGB((int)(x.r * 255 + .5f), (int)(x.g * 255 + .5f), (int)(x.b * 255 + .5f)); }; DragLook look{ref(th.popup), ref(th.text), ref(th.line)};
             w.deferred.push_back([&w, title, look] { auto f = app.carry.files; dragFiles(w.h, f, title, look); app.carry.on = app.carry.ole = false; w.ui.in.down[0] = false; ReleaseCapture(); });
         } else if (in.released[0] || !in.down[0]) {

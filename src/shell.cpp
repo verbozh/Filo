@@ -1,4 +1,4 @@
-#include "shell.h"
+#include "remote.h"
 #include <commctrl.h>
 #include <winnetwk.h>
 #include <commoncontrols.h>
@@ -14,10 +14,11 @@ static wstring longPath(const wstring& p) { return p.size() < 240 || p.rfind(L"\
 
 // ================================================================ lecture d'un dossier
 void listDir(const wstring& path, Listing& o) {
+    if (isRemote(path)) { remoteList(path, o); return; }
     o.path = path; o.items.clear(); o.err = 0;
     auto add = [&](const wchar_t* n, size_t len, DWORD a, u64 size, u64 mt, u32 id) {
         wstring_view v(n, len); if (v == L"." || v == L"..") return;
-        Item i; i.name = v; i.key = foldWide(v); i.dir = a & FILE_ATTRIBUTE_DIRECTORY; i.hidden = a & FILE_ATTRIBUTE_HIDDEN; i.system = i.hidden && a & FILE_ATTRIBUTE_SYSTEM;  // comme l'Explorateur : « système » = caché et système
+        Item i; i.name = v; i.key = foldWide(v); i.hid = hashStr(v) | 1; i.dir = a & FILE_ATTRIBUTE_DIRECTORY; i.hidden = a & FILE_ATTRIBUTE_HIDDEN; i.system = i.hidden && a & FILE_ATTRIBUTE_SYSTEM;  // comme l'Explorateur : « système » = caché et système
         if (!i.dir) i.ext = extOf(v), i.size = size, i.sized = true;
         i.mtime = ftToUnix(mt); i.id = id; o.items.push_back(std::move(i));
     };
@@ -60,8 +61,8 @@ std::shared_ptr<Preview> previewAsync(const wstring& path, bool dir) {
         } else {
             WIN32_FILE_ATTRIBUTE_DATA a{};  // ne pas télécharger un fichier OneDrive resté en ligne
             GetFileAttributesExW(longPath(p->path).c_str(), GetFileExInfoStandard, &a);
-            Handle h; if (!(a.dwFileAttributes & (FILE_ATTRIBUTE_OFFLINE | 0x00400000 /*RECALL_ON_DATA_ACCESS*/))) h.h = CreateFileW(longPath(p->path).c_str(), GENERIC_READ, 7, nullptr, OPEN_EXISTING, 0, nullptr);
-            string b(128 * 1024, 0); DWORD n = 0; if (h) ReadFile(h.h, b.data(), (DWORD)b.size(), &n, nullptr);
+            Handle h; if (!isRemote(p->path) && !(a.dwFileAttributes & (FILE_ATTRIBUTE_OFFLINE | 0x00400000 /*RECALL_ON_DATA_ACCESS*/))) h.h = CreateFileW(longPath(p->path).c_str(), GENERIC_READ, 7, nullptr, OPEN_EXISTING, 0, nullptr);
+            string b(128 * 1024, 0); DWORD n = 0; if (isRemote(p->path)) { string r; remoteHead(p->path, b.size(), r); n = (DWORD)r.size(); memcpy(b.data(), r.data(), n); } else if (h) ReadFile(h.h, b.data(), (DWORD)b.size(), &n, nullptr);
             p->truncated = n == b.size(); b.resize(n); wstring t;
             if (n >= 2 && (u8)b[0] == 0xFF && (u8)b[1] == 0xFE) t.assign((wchar_t*)(b.data() + 2), (n - 2) / 2), p->text = true;
             else if (n && b.find('\0') == string::npos) {
@@ -83,7 +84,7 @@ std::shared_ptr<Preview> previewAsync(const wstring& path, bool dir) {
 // ================================================================ icônes et miniatures
 namespace {
 struct ImgEntry { Image img; bool ready = false, failed = false; u64 used = 0; u32 epoch = 0; Pixels px; };
-struct Req { wstring key, path; int px; };  // px = 0 : petite icône, -1 : icône par extension, -2 : icône propre à un disque ou un dossier, sinon miniature
+struct Req { wstring key, path; int px; };  // px = 0 : petite icône, -1 : icône par extension, -2 : icône propre à un disque ou un dossier, -3 : serveur, sinon miniature
 struct Res { wstring key; Pixels p; };
 std::mutex im; std::condition_variable icv; vector<Req> queue_; vector<Res> results;
 std::unordered_map<wstring, ImgEntry> images; u64 tick = 0;
@@ -104,7 +105,8 @@ void fixAlpha(Pixels& p, bool premul) {
 bool loadIcon(const Req& r, Pixels& p) {
     SHFILEINFOW fi{}; UINT fl = SHGFI_SYSICONINDEX | (r.px == -1 ? SHGFI_USEFILEATTRIBUTES : 0);
     bool dir = r.path.empty(); ComPtr<IImageList> il; HICON ic = nullptr;
-    if (r.px == -2) {
+    if (r.px == -3) { SHSTOCKICONINFO si{sizeof si}; if (FAILED(SHGetStockIconInfo(SIID_SERVER, SHGSI_SYSICONINDEX, &si))) return false; fi.iIcon = si.iSysImageIndex; }
+    else if (r.px == -2) {
         // lecteur réseau : icône standard, sans attendre le serveur
         if (r.path.size() == 3 && GetDriveTypeW(r.path.c_str()) == DRIVE_REMOTE) { SHSTOCKICONINFO si{sizeof si}; if (FAILED(SHGetStockIconInfo(SIID_DRIVENET, SHGSI_SYSICONINDEX, &si))) return false; fi.iIcon = si.iSysImageIndex; }
         else { PIDLIST_ABSOLUTE id = nullptr; if (FAILED(SHParseDisplayName(r.path.c_str(), nullptr, &id, 0, nullptr))) return false; bool ok = SHGetFileInfoW((LPCWSTR)id, 0, &fi, sizeof fi, SHGFI_SYSICONINDEX | SHGFI_PIDL) != 0; CoTaskMemFree(id); if (!ok) return false; }
@@ -155,16 +157,18 @@ static std::unordered_set<wstring> placeSet;
 void iconPlaces(const vector<Place>& v) { for (auto& p : v) placeSet.insert(p.path); }
 const Image* iconFor(const wstring& path, const wstring& ext, bool dir) {
     if (dir) {
+        if (isRemote(path) && (path.size() == remoteRoot(path).size() || path.ends_with(L"\\~"))) return request(L"p|serveur", L"serveur", -3, nullptr);
         // comme dans l'Explorateur : les disques et dossiers personnels ont leur icône, la maison de Windows 11 représente l'accueil (« Ce PC » avant)
         if (path.empty()) { bool none = false; auto* i = request(L"p|home", L"shell:::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", -2, &none); if (!none) return i; }
         if (path.empty()) return request(L"p|pc", L"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", -2, nullptr);
         if (path.size() == 3 || placeSet.count(path)) if (auto* i = request(L"p|" + path, path, -2, nullptr)) return i;
         return request(L"|dir", L"", -1, nullptr);
     }
-    if (path.size() > 3) if (ext == L"exe" || ext == L"lnk" || ext == L"ico" || ext == L"url") if (auto* i = request(L"i|" + path, path, 0, nullptr)) return i;
+    if (path.size() > 3 && !isRemote(path)) if (ext == L"exe" || ext == L"lnk" || ext == L"ico" || ext == L"url") if (auto* i = request(L"i|" + path, path, 0, nullptr)) return i;
     return request(L"e|" + ext, L"x." + ext, -1, nullptr);
 }
 const Image* thumbFor(const wstring& path, u32 mt, int px, bool* failed) {
+    if (isRemote(path)) { if (failed) *failed = true; return nullptr; }
     const Image* i = request(L"t|" + std::to_wstring(px) + L"|" + std::to_wstring(mt) + L"|" + path, path, px, failed);
     return i && i->bmp ? i : nullptr;
 }

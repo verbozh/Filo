@@ -1,7 +1,7 @@
 // Filo - état de l'application : fenêtres > panneaux > onglets.
 #pragma once
 #include "index.h"
-#include "shell.h"
+#include "remote.h"
 #include "ui.h"
 
 enum class View : u8 { Details, Grid, List, Columns };
@@ -23,7 +23,7 @@ struct Settings {
 extern Settings cfg;
 
 struct Row {  // une ligne visible, matérialisée à la demande
-    wstring name, ext, dir, path, alias; u64 size = 0, key = 0; u32 mtime = 0, files = 0; bool isDir = false, hidden = false, sized = false, recent = false; int depth = 0; bool open = false;
+    wstring name, ext, dir, path, alias; u64 size = 0, key = 0; u32 mtime = 0, files = 0; bool isDir = false, hidden = false, sized = false, recent = false; int depth = 0; bool open = false, link = false; u16 mode = 0;
 };
 struct Sub { wstring path; std::shared_ptr<ListJob> job; vector<Item> items; bool loaded = false; };  // contenu d'un dossier déplié sur place
 
@@ -64,7 +64,7 @@ struct Node { std::unique_ptr<Panel> panel; bool horiz = true; float ratio = .5f
 struct MenuItem { const wchar_t* icon = nullptr; wstring label, keys; std::function<void()> fn; bool sep = false, enabled = true, danger = false, on = false; };
 struct PalItem { const wchar_t* icon = nullptr; wstring title, sub, path, keys; bool dir = false; std::function<void()> fn; int sec = -1; bool dim = false; };  // sec >= 0 : titre de rubrique
 struct PalState { wstring text, sel; };
-enum class Overlay : u8 { None, Palette, Menu, BatchRename, Options, Zoom, Kinds };
+enum class Overlay : u8 { None, Palette, Menu, BatchRename, Options, Zoom, Kinds, Server, Ask };
 
 struct Win {
     HWND h = nullptr; Surface surf; UI ui; float scale = 1;
@@ -77,7 +77,9 @@ struct Win {
     Tab* zoomTab = nullptr;   // onglet visé par le réglage de la vue ou le filtre par type
     TextEdit kindQ; int kindSel = 0; float kindScroll = 0, kindTarget = 0;
     vector<MenuItem> menu; TextEdit menuFilter; int menuSel = -1; float menuX = 0, menuY = 0;
-    TextEdit brFind, brRepl, brTpl; vector<wstring> brPaths; float brScroll = 0, brTarget = 0;
+    TextEdit brFind, brRepl, brTpl; vector<wstring> brPaths; vector<std::pair<bool, u32>> brInfo;  // dossier, date
+    float brScroll = 0, brTarget = 0;
+    std::shared_ptr<struct Ask> ask; std::shared_ptr<struct ServerForm> srv;
     std::shared_ptr<Preview> preview; wstring previewKey; float prevScroll = 0, prevTarget = 0;
     wstring toast; double toastAt = 0; bool toastErr = false;
     vector<std::function<void()>> deferred;     // actions modales, exécutées hors du dessin
@@ -95,12 +97,15 @@ struct App {
     struct { Panel* from = nullptr; int idx = 0; bool on = false; Panel* over = nullptr; int zone = 0, at = 0; Win* win = nullptr; } drag;
     // fichiers et dossiers glissés depuis Filo : dessinés par nous dans la fenêtre, confiés à Windows (ole) dès qu'on en sort
     struct { bool on = false, ole = false, dirs = false; Win* win = nullptr; Panel *from = nullptr, *over = nullptr; int zone = -1; vector<wstring> files; } carry;
-    HINSTANCE inst = nullptr;
+    HINSTANCE inst = nullptr; bool restoring = false;  // restoring : session en cours de lecture, on ne se connecte à aucun serveur
 };
 extern App app;
+inline bool isProfile(const Place& p) { return &p == app.places.data(); }  // le dossier personnel sert de repère, pas de raccourci
 
 struct Cmd { const wchar_t *icon, *label, *keys; int vk, mods; void (*fn)(Win&); bool listOnly; };
 extern const vector<Cmd> commands;
+
+inline wstring keyOf(const wstring& p) { return isRemote(p) ? p : foldWide(p); }  // clé d'un chemin : sur un serveur, la casse compte
 
 // --- actions (app.cpp)
 std::unique_ptr<Tab> newTab(const wstring& path);
@@ -151,13 +156,40 @@ wstring shortPath(const wstring& p, bool self = false);        // C:/Users/x/Des
 void rebuildAll();
 void palGo(Win& w, const wstring& s, const wstring& sel = L""); void palStep(Win& w, int dir); void palUp(Win& w);
 void refreshDrives();
-void saveSession(); bool loadSession(); void saveLayout(); bool loadLayout();
+void writeFile(const wstring& path, const string& s); void saveSession(); bool loadSession(); void saveLayout(); bool loadLayout();
 void turboIndex(Win& w);
 wstring tabTitle(const Tab& t);
 const wstring& aliasOf(const wstring& path);                  // nom donné par Windows (Desktop -> Bureau), sinon vide
 bool isLink(const Row& r);                                    // raccourci ou lien web : Windows ne montre jamais leur extension
 wstring showLeaf(const wstring& path);                        // ce nom, ou le vrai nom du dossier
 wstring withoutExt(const wstring& n);
+
+// --- serveurs (servers.cpp) ; tout ceci appartient au thread d'interface
+struct Ask {  // question posée par-dessus la fenêtre
+    wstring title, text, print, label, check; vector<wstring> buttons; bool checked = false, hasEdit = false, secret = false, danger = false; TextEdit edit;
+    std::function<void(int, const wstring&, bool)> done;  // bouton choisi (-1 : annulé), texte saisi, case cochée
+};
+void ask(std::shared_ptr<Ask> a);
+extern vector<Site> sites;
+const Site* siteOf(const wstring& path); wstring sitePath(const Site& s); bool online(const wstring& path);
+void loadSites(); void saveSites(); void closeOldConns(); bool serversTick();  // vrai si un transfert est en cours
+ void forgetWindow(Win* w); bool serversBusy(wstring& why); void serversExit();
+void editServer(Win& w, int index);          // -1 : nouveau serveur ; -2 : celui de l'onglet courant
+void serverMenu(Win& w, int index, float x, float y);
+void setPassword(const wstring& path, const wstring& password);  // pour cette session
+void pumpAsks(Win& w);                       // ouvre la question suivante si rien d'autre n'est affiché
+void drawAsk(Win& w, float W, float H); void drawServer(Win& w, float W, float H);
+float transfersHeight(); void drawTransfers(Win& w, Rect r);
+// Opérations : chemins locaux, distants ou les deux
+void runOp(Win& w, Op op, vector<wstring> src, const wstring& dst = L"");
+void remoteRename(Win& w, const wstring& from, const wstring& name);
+void remoteBatch(Win& w, vector<std::pair<wstring, wstring>> names);
+void remoteCreate(Win& w, const wstring& dir, const wstring& name, bool folder);
+void remoteMode(Win& w, const wstring& path, u16 mode);
+void remoteOpen(Win& w, const wstring& path);
+void remoteTerminal(Win& w, const wstring& path);
+void copyPaths(Win& w, const vector<wstring>& v, bool cut); bool pasteReady(); bool pasteFrom(Win& w, vector<wstring>& v, bool& cut);
+wstring modeText(u16 mode);
 
 // --- options (options.cpp)
 void loadSettings(); void saveSettings(); void applySettings();

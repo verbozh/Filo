@@ -26,11 +26,11 @@ $libs = 'user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib'
 $cmds = @()
 if (-not $BenchOnly) {
     $cmds += 'rc /nologo /fo obj\app.res res\app.rc'
-    $cmds += "$cc /Foobj\ $engine src\render.cpp src\shell.cpp src\ui.cpp src\options.cpp src\app.cpp src\views.cpp src\main.cpp obj\app.res /Febin\Filo.exe /link $link /SUBSYSTEM:WINDOWS $libs"
+    $cmds += "$cc /Foobj\ $engine src\remote.cpp src\sftp.cpp src\ftp.cpp src\render.cpp src\shell.cpp src\ui.cpp src\options.cpp src\app.cpp src\servers.cpp src\transfers.cpp src\views.cpp src\main.cpp obj\app.res /Febin\Filo.exe /link $link /SUBSYSTEM:WINDOWS $libs"
 }
 if ($Test -or $BenchOnly) {
     New-Item -ItemType Directory -Force "$root\obj\bench" | Out-Null
-    $cmds += "$cc /Foobj\bench\ $engine tests\bench.cpp /Febin\filo-bench.exe /link $link /SUBSYSTEM:CONSOLE $libs"
+    $cmds += "$cc /Foobj\bench\ $engine src\remote.cpp tests\bench.cpp /Febin\filo-bench.exe /link $link /SUBSYSTEM:CONSOLE $libs"
 }
 # un petit .bat évite de dépendre de l'environnement du terminal courant
 $bat = "$root\obj\build.bat"

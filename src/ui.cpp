@@ -118,16 +118,16 @@ static int wordStep(const wstring& s, int i, int d) {
     return i;
 }
 int UI::edit(u64 id, Rect r, TextEdit& t, wstring_view hint, Font f, bool frame) {
-    int res = E_NONE; bool h = hover(r), foc = focus == id; if (foc) seen = id; const int n = (int)t.s.size();
+    int res = E_NONE; bool h = hover(r), foc = focus == id; if (foc) seen = id; auto view = [&] { return t.secret ? wstring(t.s.size(), L'•') : t.s; }; const int n = (int)t.s.size();
     t.caret = std::clamp(t.caret, 0, n); t.anchor = std::clamp(t.anchor, 0, n);
     if (frame) { gfx.fill(r, th.field, 6); gfx.stroke(r, foc ? th.accent : h ? th.faint : th.line, 6); }
     Rect x = r.inset(frame ? 8.f : 2.f, 2); if (h) cursor = IDC_IBEAM;
     if (h && in.pressed[0]) {
         focus = id; active = id; foc = true;
-        int i = gfx.hitIndex(t.s, f, in.mx - x.x + t.scroll); t.caret = i; if (!(in.mods & M_SHIFT)) t.anchor = i;
+        int i = gfx.hitIndex(view(), f, in.mx - x.x + t.scroll); t.caret = i; if (!(in.mods & M_SHIFT)) t.anchor = i;
         if (in.dbl) t.anchor = 0, t.caret = n;
     } else if (foc && in.pressed[0] && !h) { focus = 0; foc = false; res |= E_BLUR; }
-    if (active == id && in.down[0] && !in.dbl && in.mx != pressX) t.caret = gfx.hitIndex(t.s, f, in.mx - x.x + t.scroll);
+    if (active == id && in.down[0] && !in.dbl && in.mx != pressX) t.caret = gfx.hitIndex(view(), f, in.mx - x.x + t.scroll);
     if (foc) {
         bool sh = in.mods & M_SHIFT, ct = in.mods & M_CTRL, al = in.mods & M_ALT; wstring before = t.s;
         auto move = [&](int i) { t.caret = std::clamp(i, 0, (int)t.s.size()); if (!sh) t.anchor = t.caret; in.key = 0; };
@@ -140,24 +140,24 @@ int UI::edit(u64 id, Rect r, TextEdit& t, wstring_view hint, Font f, bool frame)
         case VK_BACK: if (t.caret == t.anchor) t.anchor = ct ? wordStep(t.s, t.caret, -1) : std::max(0, t.caret - 1); t.insert(L""); in.key = 0; break;
         case VK_DELETE: if (sh) break; if (t.caret == t.anchor) t.anchor = ct ? wordStep(t.s, t.caret, 1) : std::min((int)t.s.size(), t.caret + 1); t.insert(L""); in.key = 0; break;
         case 'A': if (ct && !sh) t.anchor = 0, t.caret = (int)t.s.size(), in.key = 0; break;
-        case 'C': case 'X': if (ct && !sh) { if (t.lo() < t.hi()) { setClipText(hwnd, t.s.substr(t.lo(), t.hi() - t.lo())); if (in.key == 'X') t.insert(L""); } in.key = 0; } break;
+        case 'C': case 'X': if (ct && !sh) { if (t.lo() < t.hi() && !t.secret) { setClipText(hwnd, t.s.substr(t.lo(), t.hi() - t.lo())); if (in.key == 'X') t.insert(L""); } in.key = 0; } break;
         case 'V': if (ct && !sh) t.insert(clipText(hwnd)), in.key = 0; break;
         case VK_RETURN: if (!ct && !sh) res |= E_ENTER, in.key = 0; break;
         case VK_ESCAPE: res |= E_ESC; in.key = 0; break;
         }
         if (t.s != before) res |= E_CHANGED;
     }
-    float cx = gfx.width(wstring_view(t.s).substr(0, t.caret), f);
+    const wstring vs = view(); float cx = gfx.width(wstring_view(vs).substr(0, t.caret), f);
     if (!foc) t.scroll = 0; else {
-        float maxS = std::max(0.f, gfx.width(t.s, f) - x.w + 2); t.scroll = std::min(t.scroll, maxS);
+        float maxS = std::max(0.f, gfx.width(vs, f) - x.w + 2); t.scroll = std::min(t.scroll, maxS);
         t.scroll = std::clamp(t.scroll, std::max(0.f, cx - x.w + 2), std::max(0.f, cx));
     }
     clip(x);
     if (t.s.empty()) gfx.text(x, hint, f, th.faint);
     else {
         Rect tx{x.x - t.scroll, x.y, 100000, x.h};
-        if (foc && t.lo() < t.hi()) { float a = gfx.width(wstring_view(t.s).substr(0, t.lo()), f), b = gfx.width(wstring_view(t.s).substr(0, t.hi()), f); gfx.fill({tx.x + a, x.y + 1, b - a, x.h - 2}, th.sel); }
-        gfx.text(tx, t.s, f, th.text);
+        if (foc && t.lo() < t.hi()) { float a = gfx.width(wstring_view(vs).substr(0, t.lo()), f), b = gfx.width(wstring_view(vs).substr(0, t.hi()), f); gfx.fill({tx.x + a, x.y + 1, b - a, x.h - 2}, th.sel); }
+        gfx.text(tx, vs, f, th.text);
     }
     if (foc) gfx.fill({x.x - t.scroll + cx, x.y + (x.h - 15) / 2, 1.2f, 15}, th.text);
     unclip();

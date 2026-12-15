@@ -10,6 +10,10 @@
 | `src/render` | Direct3D 11, Direct2D, DirectWrite |
 | `src/ui` | interface en mode immédiat : thème, champs, boutons |
 | `src/shell` | Windows : dossiers, icônes, opérations, presse-papiers, glisser-déposer |
+| `src/remote` | serveurs : adresses, noms, réponses FTP |
+| `src/sftp`, `src/ftp` | une connexion SFTP, une connexion FTP ou FTPS |
+| `src/servers` | serveurs enregistrés, réserve de connexions, mots de passe, questions |
+| `src/transfers` | transferts, opérations et modification de fichiers distants |
 | `src/app` | état, navigation, commandes, palette, session |
 | `src/options` | options, thèmes, leur fichier et leur panneau |
 | `src/views` | tout ce qui se dessine |
@@ -51,6 +55,25 @@ Pour tester sans serveur : `subst Q: un-dossier-vide`, puis `filo-bench.exe noti
 - « Été » et « ete » se replient sur la même chaîne mais sont deux fichiers : `Volume::child` compare aussi les vrais noms.
 - Interroger un serveur éteint bloque plusieurs secondes : jamais depuis le thread de l'interface.
 - Renommer ajoute une entrée et marque l'ancienne comme morte. Changer le format du cache impose d'augmenter `CACHE_VERSION`.
+
+## Serveurs
+
+Un chemin distant s'écrit `sftp:\\moi@hote:port\var\www` en interne et `sftp://…` à l'écran (`toUrl`, `fromUrl`). `parentOf`, `joinPath` et `leafOf` fonctionnent donc sans changement. `~` comme premier dossier désigne celui de la connexion ; la première lecture le remplace par le vrai.
+
+- **SFTP** : `ssh.exe` de Windows fait le chiffrement et l'authentification, `sftp.cpp` parle SFTP v3 par ses tubes. Quand ssh a une question, il lance `Filo.exe` (`SSH_ASKPASS`), qui la transmet à l'instance ouverte par un canal nommé (`FILO_ASK`).
+- **FTP et FTPS** : Winsock et Schannel. TLS implicite sur le port 990, explicite ailleurs.
+
+Une connexion (`Conn`) ne sert qu'à un thread à la fois. On l'emprunte avec `withConn` ou `Lease`, jamais depuis le thread de l'interface. Un thread de travail pose ses questions avec `askWait` et agit sur l'interface avec `onUi`.
+
+Un transfert fait d'abord l'inventaire, puis copie. Côté PC et en SFTP, le fichier est écrit sous `.filopart` puis renommé. Un déplacement n'efface un élément d'origine que si tout son contenu est arrivé.
+
+Pièges déjà rencontrés :
+
+- ssh lit `SSH_ASKPASS` en ANSI puis le prend pour de l'UTF-8 : sans conversion, rien ne marche si `Filo.exe` est dans un dossier accentué.
+- ssh lit son entrée par blocs de 2 Ko si le tube est synchrone (4 Mo/s au lieu de 100). D'où les tubes asynchrones de `asyncPipe`.
+- Le serveur OpenSSH de Windows présente une jonction comme un dossier : sans `Conn::junction`, supprimer le dossier qui la contient viderait sa cible. En FTP, `strict` relit la liste avec `LIST` pour la même raison.
+- Un nom distant peut contenir `\`, `:` ou des octets hors UTF-8. `nameFromServer` les garde dans des caractères privés, `safeLocalName` les remplace avant d'écrire sur le disque.
+- Sur un serveur, la casse compte : comparer avec `same` et `keyOf`, pas avec `foldWide`.
 
 ## Interface
 

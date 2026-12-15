@@ -132,7 +132,12 @@ inline wstring extOf(wstring_view n) {  // extension en minuscules, sans le poin
     if (d == wstring_view::npos || d == 0 || d + 1 >= n.size()) return L"";
     return foldWide(n.substr(d + 1));
 }
+// Serveurs : « sftp:\\moi@hote:22\var\www ». Même forme qu'un chemin Windows, pour que parentOf, leafOf et joinPath s'appliquent.
+inline size_t remoteScheme(wstring_view p) { for (wstring_view s : {L"sftp:\\\\", L"ftps:\\\\", L"ftp:\\\\"}) if (p.size() > s.size() && !p.compare(0, s.size(), s)) return s.size(); return 0; }
+inline bool isRemote(wstring_view p) { return p.size() > 6 && (p[0] == L's' || p[0] == L'f') && remoteScheme(p); }
+inline wstring remoteRoot(const wstring& p) { size_t s = remoteScheme(p); return s ? p.substr(0, p.find(L'\\', s)) : L""; }
 inline wstring parentOf(const wstring& p) {
+    if (isRemote(p)) { size_t r = remoteRoot(p).size(), i = p.find_last_of(L'\\'); return p.size() <= r ? L"" : p.substr(0, std::max(i, r)); }
     if (p.size() <= 3) return L"";
     size_t i = p.find_last_of(L'\\');
     if (i == wstring::npos) return L"";

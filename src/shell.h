@@ -10,10 +10,10 @@ extern HWND wakeWnd;                       // fenêtre de messages de l'applicat
 struct Item {
     wstring name, key, ext;   // key : nom replié (tri, filtre)
     wstring target;           // chemin complet si différent de dossier + nom
-    u64 size = 0, hid = 0; u32 mtime = 0, id = 0, files = 0, parent = ~0u; u8 depth = 0;  // parent, depth : dossier déplié sur place
-    bool dir = false, hidden = false, system = false, sized = false, recent = false;
+    u64 size = 0, hid = 0; u32 mtime = 0, id = 0, files = 0, parent = ~0u; u8 depth = 0; u16 mode = 0;  // hid : identité dans la liste ; parent, depth : dossier déplié sur place ; mode : droits Unix
+    bool link = false, dir = false, hidden = false, system = false, sized = false, recent = false;
 };
-struct Listing { wstring path; vector<Item> items; DWORD err = 0; u32 dirId = 0; wchar_t letter = 0; };
+struct Listing { wstring path, errText; vector<Item> items; bool offline = false; DWORD err = 0; u32 dirId = 0; wchar_t letter = 0; };
 void listDir(const wstring& path, Listing& out);
 struct ListJob { Listing l; HANDLE ev = CreateEventW(nullptr, TRUE, FALSE, nullptr); ~ListJob() { CloseHandle(ev); } bool done() { return WaitForSingleObject(ev, 0) == WAIT_OBJECT_0; } };
 std::shared_ptr<ListJob> listAsync(const wstring& path);

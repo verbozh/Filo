@@ -2,9 +2,12 @@
 
 Explorateur de fichiers pour Windows 10/11, écrit en C++ et Direct2D. Interface en français.
 
+![Un dossier local et un serveur côte à côte](docs/capture.png)
+
 - fenêtres, panneaux et onglets, à diviser en glissant un onglet ou avec `Ctrl+D`
 - index de tous les disques, y compris les lecteurs réseau, mis à jour en direct
 - liste de tous les fichiers d'un dossier et de ses sous-dossiers, filtrable au clavier et par type
+- serveurs SFTP, FTPS et FTP dans les mêmes panneaux que les dossiers locaux
 - un seul `.exe`, pas d'installation, pas de droits administrateur
 
 ## Télécharger
@@ -39,6 +42,17 @@ L'exécutable est dans `bin\Filo.exe`. Autres options : `-Test` lance les tests 
 | `dossier:photos` | seulement les dossiers |
 
 `Ctrl+Maj+E` affiche tous les fichiers des sous-dossiers dans une seule liste. `Ctrl+K` filtre par type. `Échap` annule, une étape à la fois.
+
+## Serveurs
+
+« Ajouter un serveur » dans la barre latérale, ou une adresse tapée dans `Ctrl+L` ou `Ctrl+P` : `sftp://moi@exemple.fr/var/www`.
+
+- Copier, déplacer, renommer, supprimer et changer les droits se font comme en local. Glisser d'un panneau à l'autre envoie ou télécharge.
+- Ouvrir un fichier en télécharge une copie. Chaque enregistrement la renvoie, avec une question si le fichier a changé sur le serveur entre-temps.
+- Si la connexion tombe, le fichier en cours est renvoyé depuis le début, trois fois au plus.
+- Supprimer sur un serveur est définitif, après confirmation.
+- SFTP utilise le client OpenSSH de Windows : vos clés, `~/.ssh/config` et `known_hosts` servent tels quels. Les clés `.ppk` de PuTTY doivent d'abord être converties au format OpenSSH.
+- Les serveurs enregistrés dans WinSCP peuvent être importés, sans leurs mots de passe.
 
 ## Performances
 
@@ -91,15 +105,17 @@ Un partage réseau de 156 000 éléments est indexé en 10 s.
 ## Données
 
 - `%LOCALAPPDATA%\Filo` : l'index. Supprimable, il est reconstruit au lancement.
-- `%APPDATA%\Filo` : session, signets et options. `options.txt` se modifie à la main quand Filo est fermé.
+- `%APPDATA%\Filo` : session, signets, options et adresses des serveurs. `options.txt` se modifie à la main quand Filo est fermé.
+- Mots de passe : jamais dans un fichier. Ils sont gardés par le Gestionnaire d'identification de Windows si vous le demandez, sinon oubliés à la fermeture.
 
-Filo n'envoie rien sur Internet.
+Filo ne se connecte qu'aux serveurs que vous ouvrez.
 
 ## Limites
 
 - Les dossiers que vous n'avez pas le droit de lire ne sont pas indexés, et leur taille n'est pas comptée.
 - Les disques locaux non NTFS sont scannés au lancement, sans suivi en direct.
 - Les chemins `\\serveur\partage` sans lettre de lecteur ne sont pas indexés.
+- Serveurs : pas de recherche dans les sous-dossiers, pas de synchronisation de dossiers, pas de reprise au milieu d'un fichier. Essayés seulement avec des serveurs de test sur le même PC.
 - Jamais testés : l'indexation turbo (lecture de la MFT en administrateur), les disques amovibles et le glisser-déposer avec d'autres applications.
 
 Fonctionnement interne : [docs/architecture.md](docs/architecture.md)

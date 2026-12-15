@@ -38,8 +38,10 @@ struct Searcher {
     }
 } searcher;
 wstring normalize(wstring p) {
+    if (isRemote(p)) { while (p.size() > remoteRoot(p).size() && p.back() == L'\\') p.pop_back(); return p; }
     while (!p.empty() && (p.back() == L' ' || p.back() == L'"')) p.pop_back();
     while (!p.empty() && (p[0] == L' ' || p[0] == L'"')) p.erase(0, 1);
+    if (wstring u, pw; p.find(L"://") != wstring::npos && fromUrl(p, u, pw)) { if (!pw.empty()) setPassword(u, pw); if (u.size() == remoteRoot(u).size() && p.back() != L'/') u += L"\\~"; return u; }  // sans dossier : celui de la connexion
     for (auto& c : p) if (c == L'/') c = L'\\';
     if (p.find(L'%') != wstring::npos) { wchar_t b[4096]; if (ExpandEnvironmentStringsW(p.c_str(), b, 4096)) p = b; }
     if (p.size() == 2 && p[1] == L':') p += L'\\';
@@ -48,9 +50,10 @@ wstring normalize(wstring p) {
     return p;
 }
 }
-bool same(const wstring& a, const wstring& b) { return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL; }
+bool same(const wstring& a, const wstring& b) { if (isRemote(a) || isRemote(b)) return a == b; return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL; }
 // Commence le chemin au dossier connu le plus proche ; self : un dossier connu se réduit à son propre nom.
 wstring shortPath(const wstring& p, bool self) {
+    if (isRemote(p)) { if (!cfg.shortPaths) return toUrl(p); wstring r = p.substr(remoteRoot(p).size()); for (auto& c : r) if (c == L'\\') c = L'/'; return showLeaf(remoteRoot(p)) + prettyName(r); }
     if (!cfg.shortPaths) return p;
     static vector<Place> roots; if (roots.empty()) { roots = app.places; for (auto* e : {L"LOCALAPPDATA", L"APPDATA"}) { wchar_t b[MAX_PATH]; DWORD n = GetEnvironmentVariableW(e, b, MAX_PATH); if (n && n < MAX_PATH) roots.push_back({leafOf(b), b}); } }
     const Place* best = nullptr;
@@ -66,7 +69,9 @@ static const std::unordered_map<wstring, wstring>& aliases() {
 }
 const wstring& aliasOf(const wstring& p) { static const wstring none; auto& m = aliases(); auto i = m.find(foldWide(p)); return i == m.end() ? none : i->second; }
 bool isLink(const Row& r) { return !r.isDir && (r.ext == L"lnk" || r.ext == L"url"); }
-wstring showLeaf(const wstring& p) { auto& a = aliasOf(p); return a.empty() ? leafOf(p) : a; }
+wstring showLeaf(const wstring& p) {
+    if (isRemote(p)) { wstring r = remoteRoot(p); if (p.size() > r.size() && !p.ends_with(L"\\~")) return prettyName(leafOf(p)); auto* s = siteOf(p); Address a; return s && !s->name.empty() ? s->name : addressOf(p, a) ? a.host : leafOf(r); }
+    auto& a = aliasOf(p); return a.empty() ? leafOf(p) : a; }
 wstring withoutExt(const wstring& n) { size_t d = n.rfind(L'.'); return d == wstring::npos || d == 0 ? n : n.substr(0, d); }
 wstring tabTitle(const Tab& t) { if (t.path.empty()) return L"Accueil"; if (t.path.size() == 3) for (auto& d : app.drives) if (same(d.path, t.path)) return d.label; return showLeaf(t.path); }
 
@@ -78,7 +83,7 @@ static void unwatch(Tab& t) {
     t.wait = t.watch = nullptr;
 }
 static void watch(Tab& t) {
-    unwatch(t); if (t.path.empty()) return;
+    unwatch(t); if (t.path.empty() || isRemote(t.path)) return;
     HANDLE h = FindFirstChangeNotificationW(t.path.c_str(), !t.subs.empty(), FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_ATTRIBUTES);
     if (h == INVALID_HANDLE_VALUE) return;
     t.watch = h; RegisterWaitForSingleObject(&t.wait, h, onFsChange, (void*)(INT_PTR)t.id, INFINITE, WT_EXECUTEONLYONCE);
@@ -94,16 +99,18 @@ Tab::~Tab() { unwatch(*this); }
 std::unique_ptr<Tab> newTab(const wstring& path) { auto t = std::make_unique<Tab>(); t->id = app.nextTab++; navigate(*t, path, false); return t; }
 
 static void takeList(Tab& t) {
-    t.list = std::move(t.job->l); t.job = nullptr; t.loaded = true; t.sizeVersion = 0; t.base = t.list.items.size();
+    t.list = std::move(t.job->l); t.job = nullptr; t.loaded = true;
+    if (isRemote(t.path) && t.list.path != t.path) { for (auto& r : app.recents) if (r == t.path) r = t.list.path; t.path = t.list.path; }  // « ~ » devient le vrai dossier
+    t.sizeVersion = 0; t.base = t.list.items.size();
     rebuild(t);
     if (!t.sel.empty() && !t.res) {  // les éléments disparus quittent la sélection
         std::unordered_set<u64> keep; for (int i = 0, n = rowCount(t); i < n; i++) if (u64 k = rowKey(t, i); t.sel.count(k)) keep.insert(k);
         t.sel = std::move(keep); t.selVersion++;
     }
     if (!t.wantSelect.empty()) {
-        std::unordered_set<wstring> want; for (auto& n : t.wantSelect) want.insert(foldWide(n));
+        std::unordered_set<wstring> want, loose; for (auto& n : t.wantSelect) want.insert(n), loose.insert(foldWide(n));
         bool first = true;
-        for (int i = 0, n = rowCount(t); i < n && !t.res; i++) if (want.count(t.list.items[t.order[i]].key)) {
+        for (int pass = 0; pass < 2 && first; pass++) for (int i = 0, n = rowCount(t); i < n && !t.res; i++) if (auto& it = t.list.items[t.order[i]]; pass ? loose.count(it.key) : want.count(it.name)) {  // nom exact, sinon sans tenir compte de la casse
             if (first) { t.sel.clear(); t.cursor = t.anchor = i; t.cursorKey = rowKey(t, i); reveal(t, i); first = false; }
             t.sel.insert(rowKey(t, i)); t.selVersion++;
         }
@@ -120,6 +127,7 @@ void navigate(Tab& t, wstring path, bool push) {
     t.list = {}; t.subs.clear(); t.base = 0; t.pressKey = 0; t.order.clear(); t.loaded = false; t.job = nullptr; t.jobAt = nowMs();
     watch(t);
     if (path.empty()) { t.loaded = true; return; }
+    if (isRemote(path) && app.restoring) { t.loaded = true; t.list.path = path; t.list.offline = true; return; }  // au démarrage, on ne se connecte à rien sans demande
     std::erase_if(app.recents, [&](auto& r) { return same(r, path); }); app.recents.insert(app.recents.begin(), path); if (app.recents.size() > 20) app.recents.resize(20);
     t.job = listAsync(path);
     // un dossier local répond en 1 ou 2 ms : on l'affiche dès la première image, sans clignotement
@@ -131,6 +139,7 @@ void goUp(Tab& t) { if (!t.path.empty()) navigate(t, parentOf(t.path)); }
 void refresh(Tab& t) {
     if (t.path.empty()) { refreshDrives(); return; }
     if (t.job) { t.refreshAt = nowMs() + 100; return; }
+    if (t.list.offline) t.list = {}, t.base = 0, t.loaded = false, rebuild(t);
     t.refreshAt = 0; t.refreshing = true; t.jobAt = nowMs(); rewatch(t); t.job = listAsync(t.path);
     for (auto& [k, s] : t.subs) if (!s.job) s.job = listAsync(s.path);
 }
@@ -142,12 +151,12 @@ void activate(Win& w, Tab& t, const Row& r) {
 }
 void openFile(Win& w, const wstring& p) {
     std::erase_if(app.recentFiles, [&](auto& r) { return same(r, p); }); app.recentFiles.insert(app.recentFiles.begin(), p); if (app.recentFiles.size() > 40) app.recentFiles.resize(40);
-    if (cfg.recentFirst) rebuildAll(); openPath(w.h, p);
+    if (cfg.recentFirst) rebuildAll(); if (isRemote(p)) remoteOpen(w, p); else openPath(w.h, p);
 }
 
 // ================================================================ lignes affichées
 int rowCount(const Tab& t) { return t.res ? (int)t.res->refs.size() : (int)t.order.size(); }
-u64 rowKey(const Tab& t, int i) { return t.res ? (u64)t.res->refs[i] + 1 : [&] { auto& it = t.list.items[t.order[i]]; return it.depth ? it.hid : hashStr(it.key) | 1; }(); }
+u64 rowKey(const Tab& t, int i) { return t.res ? (u64)t.res->refs[i] + 1 : t.list.items[t.order[i]].hid; }
 Row rowAt(const Tab& t, int i) {
     Row r; r.key = rowKey(t, i);
     if (t.res) {
@@ -155,8 +164,8 @@ Row rowAt(const Tab& t, int i) {
         r.name = toWide(v.name(e)); r.dir = v.dirPath(e); r.path = joinPath(r.dir, r.name); r.size = v.size[e]; r.files = v.files[e]; r.mtime = v.mtime[e];
         r.isDir = v.attr[e] & A_DIR; r.hidden = v.attr[e] & (A_HIDDEN | A_DEAD); r.sized = !(v.attr[e] & A_LOCKED); if (!r.isDir) r.ext = extOf(r.name);
     } else {
-        auto& it = t.list.items[t.order[i]]; r.name = it.name; r.ext = it.ext; r.path = it.target.empty() ? joinPath(t.path, it.name) : it.target; r.dir = it.depth ? parentOf(r.path) : t.path; r.depth = it.depth; r.recent = it.recent && cfg.recentFirst; r.open = it.dir && !t.subs.empty() && t.subs.count(foldWide(r.path));
-        r.size = it.size; r.files = it.files; r.mtime = it.mtime; r.isDir = it.dir; r.hidden = it.hidden; r.sized = it.sized; if (t.aliased && it.dir) r.alias = aliasOf(r.path);
+        auto& it = t.list.items[t.order[i]]; r.name = it.name; r.ext = it.ext; r.path = it.target.empty() ? joinPath(t.path, it.name) : it.target; r.dir = it.depth ? parentOf(r.path) : t.path; r.depth = it.depth; r.recent = it.recent && cfg.recentFirst; r.open = it.dir && !t.subs.empty() && t.subs.count(keyOf(r.path));
+        r.size = it.size; r.files = it.files; r.mtime = it.mtime; r.isDir = it.dir; r.hidden = it.hidden; r.sized = it.sized; r.link = it.link; r.mode = it.mode; if (isRemote(t.path)) { if (wstring n = prettyName(it.name); n != it.name) r.alias = n; } else if (t.aliased && it.dir) r.alias = aliasOf(r.path);
     }
     return r;
 }
@@ -218,8 +227,8 @@ void rebuild(Tab& t) {
     auto& I = t.list.items; I.resize(std::min(I.size(), t.base)); t.order.clear(); wstring f = foldWide(t.query.s);  // filtre local : dossiers non indexés (réseau...)
     auto pathOf = [&](const Item& i) { return i.target.empty() ? joinPath(t.path, i.name) : i.target; };
     if (!t.subs.empty()) for (u32 i = 0; i < I.size(); i++) if (I[i].dir && I[i].depth < 60) {
-        wstring p = pathOf(I[i]); auto s = t.subs.find(foldWide(p)); if (s == t.subs.end()) continue; u8 depth = I[i].depth + 1;
-        for (auto& it : s->second.items) { Item c = it; c.depth = depth; c.parent = i; if (c.target.empty()) c.target = joinPath(p, c.name); c.hid = hashStr(foldWide(c.target)) | 1; I.push_back(std::move(c)); }
+        wstring p = pathOf(I[i]); auto s = t.subs.find(keyOf(p)); if (s == t.subs.end()) continue; u8 depth = I[i].depth + 1;
+        for (auto& it : s->second.items) { Item c = it; c.depth = depth; c.parent = i; if (c.target.empty()) c.target = joinPath(p, c.name); c.hid = hashStr(c.target) | 1; I.push_back(std::move(c)); }
         t.sizeVersion = 0;
     }
     if (cfg.recentFirst) { std::unordered_set<wstring> rec; for (auto* v : {&app.recents, &app.recentFiles}) for (auto& p : *v) rec.insert(foldWide(p)); for (auto& i : I) i.recent = rec.count(foldWide(pathOf(i))) != 0; }
@@ -234,7 +243,7 @@ void rebuildAll() {
 // Oublie la sélection des éléments qui ne sont plus affichés (dossier replié).
 static void pruneSel(Tab& t) { std::unordered_set<u64> k; for (int i = 0, n = rowCount(t); i < n && !t.sel.empty(); i++) if (u64 x = rowKey(t, i); t.sel.count(x)) k.insert(x); t.sel = std::move(k); t.selVersion++; }
 void toggleExpand(Win& w, Tab& t, const wstring& path) {
-    if (t.res) return; bool was = !t.subs.empty(); wstring k = foldWide(path);
+    if (t.res) return; bool was = !t.subs.empty(); wstring k = keyOf(path);
     if (t.view != View::Details && t.view != View::List) { toast(w, L"Passez en vue Détails ou Liste pour déplier un dossier"); return; }
     if (t.subs.count(k)) { k += L'\\'; std::erase_if(t.subs, [&](auto& s) { return (s.first + L'\\').rfind(k, 0) == 0; }); }
     else { auto& s = t.subs[k]; s.path = path; s.job = listAsync(path); WaitForSingleObject(s.job->ev, 30); }
@@ -399,19 +408,19 @@ void turboIndex(Win& w) {
 
 // ================================================================ fichiers
 void paste(Win& w, Tab& t) {
-    vector<wstring> f; bool cut; if (t.path.empty() || !clipGetFiles(w.h, f, cut)) return;
+    vector<wstring> f; bool cut; if (t.path.empty() || !pasteFrom(w, f, cut)) return;
     app.cut.clear(); t.wantSelect.clear(); for (auto& x : f) t.wantSelect.push_back(leafOf(x));
-    t.jobAt = nowMs(); fileOp(w.h, cut ? Op::Move : Op::Copy, f, t.path);
+    t.jobAt = nowMs(); runOp(w, cut ? Op::Move : Op::Copy, f, t.path);
 }
-void remove(Win& w, Tab& t, bool forever) { fileOp(w.h, forever ? Op::Erase : Op::Recycle, selectedPaths(t)); }
+void remove(Win& w, Tab& t, bool forever) { runOp(w, forever ? Op::Erase : Op::Recycle, selectedPaths(t)); }
 DWORD dropEffect(const vector<wstring>& f, const wstring& dir, DWORD k) {
     if (f.empty() || dir.empty()) return DROPEFFECT_NONE;
     for (auto& x : f) if (same(x, dir) || (dir.size() > x.size() && dir[x.size()] == L'\\' && same(dir.substr(0, x.size()), x))) return DROPEFFECT_NONE;  // dossier dans lui-même
-    DWORD e = k & MK_CONTROL ? DROPEFFECT_COPY : k & MK_SHIFT ? DROPEFFECT_MOVE : towupper(f[0][0]) == towupper(dir[0]) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
+    DWORD e = k & MK_CONTROL ? DROPEFFECT_COPY : k & MK_SHIFT ? DROPEFFECT_MOVE : isRemote(f[0]) || isRemote(dir) ? (remoteRoot(f[0]) == remoteRoot(dir) ? DROPEFFECT_MOVE : DROPEFFECT_COPY) : towupper(f[0][0]) == towupper(dir[0]) ? DROPEFFECT_MOVE : DROPEFFECT_COPY;
     if (e == DROPEFFECT_MOVE && same(parentOf(f[0]), dir)) return DROPEFFECT_NONE;
     return e;
 }
-void dropFiles(Win& w, const vector<wstring>& f, const wstring& dir, DWORD k) { DWORD e = dropEffect(f, dir, k); if (e) fileOp(w.h, e == DROPEFFECT_MOVE ? Op::Move : Op::Copy, f, dir); }
+void dropFiles(Win& w, const vector<wstring>& f, const wstring& dir, DWORD k) { DWORD e = dropEffect(f, dir, k); if (e) runOp(w, e == DROPEFFECT_MOVE ? Op::Move : Op::Copy, f, dir); }
 
 void openDropped(Win& w, Panel* to, int zone, const vector<wstring>& dirs) {
     if (!to || dirs.empty()) return; size_t i = 0; int first = to->cur + 1;
@@ -421,6 +430,7 @@ void openDropped(Win& w, Panel* to, int zone, const vector<wstring>& dirs) {
 }
 static void create(Win& w, Tab& t, bool dir) {
     if (t.path.empty()) return; wstring base = dir ? L"Nouveau dossier" : L"Nouveau fichier", ext = dir ? L"" : L".txt", n, p; DWORD e = 0;
+    if (isRemote(t.path)) { if (!t.list.offline) remoteCreate(w, t.path, base + ext, dir); return; }
     for (int i = 1; i < 1000; i++) {
         n = base + (i > 1 ? L" (" + std::to_wstring(i) + L")" : L"") + ext; p = joinPath(t.path, n); e = 0;
         if (dir) { if (CreateDirectoryW(p.c_str(), nullptr)) break; e = GetLastError(); }
@@ -436,12 +446,17 @@ void startRename(Win& w, Tab& t) {
     if (t.sel.empty()) return; u64 k = *t.sel.begin();
     if (t.cursorKey != k) t.cursorKey = k, restoreCursor(t);
     if (t.cursor < 0 || t.cursor >= rowCount(t)) return;
-    Row r = rowAt(t, t.cursor); t.renaming = k; t.rename.set(isLink(r) ? withoutExt(r.name) : r.name); t.rename.anchor = 0; t.rename.caret = (int)(r.isDir ? r.name : withoutExt(r.name)).size();
+    Row r = rowAt(t, t.cursor); t.renaming = k; t.rename.set(isLink(r) ? withoutExt(r.name) : isRemote(r.path) ? prettyName(r.name) : r.name); t.rename.anchor = 0; t.rename.caret = (int)(r.isDir ? r.name : withoutExt(r.name)).size();
     w.ui.focus = uid(&t, 77); reveal(t, t.cursor);
 }
 void commitRename(Win& w, Tab& t) {
     u64 k = t.renaming; t.renaming = 0; w.ui.focus = 0; if (t.cursor < 0 || t.cursor >= rowCount(t) || rowKey(t, t.cursor) != k) return;
-    Row r = rowAt(t, t.cursor); wstring n = t.rename.s; while (!n.empty() && (n.back() == L' ' || n.back() == L'.')) n.pop_back();
+    Row r = rowAt(t, t.cursor); wstring n = t.rename.s;
+    if (isRemote(r.path)) {  // seul « / » est interdit
+        if (n.empty() || n == prettyName(r.name)) return; if (n.find(L'/') != wstring::npos || n == L"." || n == L"..") { toast(w, L"Un nom ne peut pas contenir /", true); return; }
+        remoteRename(w, r.path, nameFromServer(toUtf8(n))); return;
+    }
+    while (!n.empty() && (n.back() == L' ' || n.back() == L'.')) n.pop_back();
     if (!n.empty() && isLink(r)) n += r.name.substr(withoutExt(r.name).size());  // extension masquée : on la garde, sinon le raccourci serait cassé
     if (n.empty() || n == r.name) return;
     if (n.find_first_of(L"\\/:*?\"<>|") != wstring::npos) { toast(w, L"Un nom ne peut pas contenir \\ / : * ? \" < > |", true); return; }
@@ -450,11 +465,13 @@ void commitRename(Win& w, Tab& t) {
 }
 
 // ================================================================ renommage par lot
-void openBatchRename(Win& w) { w.brPaths = selectedPaths(w.tab()); if (w.brPaths.empty()) return; w.brFind.set(L""); w.brRepl.set(L""); w.brTpl.set(L"{nom}"); w.brScroll = w.brTarget = 0; w.overlay = Overlay::BatchRename; w.ui.focus = uid(&w, 301); }
+void openBatchRename(Win& w) {
+    Tab& t = w.tab(); w.brPaths.clear(); w.brInfo.clear(); for (int i = 0, n = rowCount(t); i < n && w.brPaths.size() < t.sel.size(); i++) if (t.sel.count(rowKey(t, i))) { Row r = rowAt(t, i); w.brPaths.push_back(r.path); w.brInfo.push_back({r.isDir, r.mtime}); } if (w.brPaths.empty()) return;
+    w.brFind.set(L""); w.brRepl.set(L""); w.brTpl.set(L"{nom}"); w.brScroll = w.brTarget = 0; w.overlay = Overlay::BatchRename; w.ui.focus = uid(&w, 301); }
 vector<wstring> batchNames(Win& w, bool& ok) {
     vector<wstring> v; ok = true; int n = 1; std::unordered_set<wstring> seen;
     for (auto& p : w.brPaths) {
-        wstring leaf = leafOf(p); DWORD a = GetFileAttributesW(p.c_str()); bool dir = a != INVALID_FILE_ATTRIBUTES && a & FILE_ATTRIBUTE_DIRECTORY;
+        wstring leaf = leafOf(p); auto [dir, mtime] = w.brInfo[v.size()];
         wstring base = dir ? leaf : withoutExt(leaf), ext = leaf.substr(base.size()), o;
         if (!w.brFind.s.empty()) for (size_t i = 0; (i = base.find(w.brFind.s, i)) != wstring::npos; i += w.brRepl.s.size()) base.replace(i, w.brFind.s.size(), w.brRepl.s);
         const wstring& t = w.brTpl.s;
@@ -464,16 +481,17 @@ vector<wstring> batchNames(Win& w, bool& ok) {
             wstring k = foldWide(t.substr(i + 1, e - i - 1)); i = e + 1;
             if (k == L"nom") o += base;
             else if (k[0] == L'n') { int d = k.size() > 2 ? _wtoi(k.c_str() + 2) : 1; wchar_t b[32]; swprintf_s(b, L"%0*d", std::clamp(d, 1, 9), n); o += b; }
-            else if (k == L"date") { WIN32_FILE_ATTRIBUTE_DATA fd{}; GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fd); wstring s = fmtDate(ftToUnix((u64)fd.ftLastWriteTime.dwHighDateTime << 32 | fd.ftLastWriteTime.dwLowDateTime)); if (s.size() > 9) o += s.substr(6, 4) + L"-" + s.substr(3, 2) + L"-" + s.substr(0, 2); }
+            else if (k == L"date") { wstring s = fmtDate(mtime); if (s.size() > 9) o += s.substr(6, 4) + L"-" + s.substr(3, 2) + L"-" + s.substr(0, 2); }
         }
         o += ext; n++;
-        if (o == ext || o.find_first_of(L"\\/:*?\"<>|") != wstring::npos || !seen.insert(foldWide(parentOf(p) + L"\\" + o)).second) ok = false;
+        if (o == ext || o.find_first_of(isRemote(p) ? L"\\/" : L"\\/:*?\"<>|") != wstring::npos || !seen.insert(keyOf(parentOf(p) + L"\\" + o)).second) ok = false;
         v.push_back(o);
     }
     return v;
 }
 void applyBatchRename(Win& w) {
     bool ok; auto names = batchNames(w, ok); if (!ok) return;
+    if (isRemote(w.brPaths[0])) { vector<std::pair<wstring, wstring>> v; for (size_t i = 0; i < names.size(); i++) if (leafOf(w.brPaths[i]) != names[i]) v.push_back({w.brPaths[i], names[i]}); w.overlay = Overlay::None; w.ui.focus = 0; remoteBatch(w, std::move(v)); return; }
     // deux passes : « a→b, b→a » fonctionne, et rien n'est jamais écrasé
     vector<std::pair<wstring, wstring>> step; int fail = 0; Tab& t = w.tab(); t.wantSelect.clear();
     for (size_t i = 0; i < names.size(); i++) {
@@ -496,7 +514,7 @@ void fileMenu(Win& w, Tab& t, float x, float y, bool bg) {
     if (t.path.empty() && !t.res) return;
     vector<MenuItem> m; auto sep = [&] { m.push_back({.sep = true}); }; Win* W = &w; Tab* T = &t;
     auto paths = bg ? vector<wstring>{} : selectedPaths(t); Row r; if (!paths.empty() && t.cursor >= 0 && t.cursor < rowCount(t)) r = rowAt(t, t.cursor);
-    POINT sp{(LONG)(x * w.scale), (LONG)(y * w.scale)}; ClientToScreen(w.h, &sp); wstring folder = t.path;
+    POINT sp{(LONG)(x * w.scale), (LONG)(y * w.scale)}; ClientToScreen(w.h, &sp); wstring folder = t.path; const bool remote = isRemote(folder);
     if (!paths.empty()) {
         bool one = paths.size() == 1; wstring p0 = paths[0];
         m.push_back({L"", L"Ouvrir", L"Entrée", [=] { for (size_t i = 0; i < paths.size() && i < 15; i++) if (one && r.isDir) navigate(*T, p0); else openFile(*W, paths[i]); }});
@@ -507,33 +525,36 @@ void fileMenu(Win& w, Tab& t, float x, float y, bool bg) {
         }
         if (t.res) m.push_back({IC_FOLDER, L"Afficher dans son dossier", L"", [=] { openTab(*W, *W->focus, r.dir); Tab& n = W->tab(); n.wantSelect = {r.name}; refresh(n); }});
         sep();
-        m.push_back({IC_CUT, L"Couper", L"Ctrl+X", [=] { clipSetFiles(W->h, paths, true); app.cut = paths; }});
-        m.push_back({IC_COPY, L"Copier", L"Ctrl+C", [=] { clipSetFiles(W->h, paths, false); app.cut.clear(); }});
-        if (one && r.isDir) m.push_back({IC_PASTE, L"Coller dans ce dossier", L"", [=] { vector<wstring> f; bool c; if (clipGetFiles(W->h, f, c)) fileOp(W->h, c ? Op::Move : Op::Copy, f, p0); }, false, clipHasFiles()});
-        m.push_back({IC_LINK, one ? L"Copier le chemin" : L"Copier les chemins", L"Ctrl+Maj+C", [=] { wstring s; for (auto& p : paths) s += (s.empty() ? L"" : L"\r\n") + p; clipSetText(W->h, s); toast(*W, L"Chemin copié"); }});
+        m.push_back({IC_CUT, L"Couper", L"Ctrl+X", [=] { copyPaths(*W, paths, true); }});
+        m.push_back({IC_COPY, L"Copier", L"Ctrl+C", [=] { copyPaths(*W, paths, false); }});
+        if (one && r.isDir) m.push_back({IC_PASTE, L"Coller dans ce dossier", L"", [=] { vector<wstring> f; bool c; if (pasteFrom(*W, f, c)) runOp(*W, c ? Op::Move : Op::Copy, f, p0); }, false, pasteReady()});
+        m.push_back({IC_LINK, one ? L"Copier le chemin" : L"Copier les chemins", L"Ctrl+Maj+C", [=] { wstring s; for (auto& p : paths) s += (s.empty() ? L"" : L"\r\n") + toUrl(p); clipSetText(W->h, s); toast(*W, L"Chemin copié"); }});
         sep();
         m.push_back({IC_RENAME, one ? L"Renommer" : L"Renommer par lot...", L"F2", [=] { startRename(*W, *T); }});
-        m.push_back({IC_DELETE, L"Supprimer", L"Suppr", [=] { fileOp(W->h, Op::Recycle, paths); }, false, true, true});
+        m.push_back({IC_DELETE, L"Supprimer", L"Suppr", [=] { runOp(*W, Op::Recycle, paths); }, false, true, true});
         sep();
-        if (one && r.isDir) { m.push_back({isBookmark(p0) ? IC_STARF : IC_STAR, isBookmark(p0) ? L"Retirer des signets" : L"Ajouter aux signets", L"", [=] { toggleBookmark(p0); }}); m.push_back({IC_TERMINAL, L"Ouvrir un terminal ici", L"", [=] { openTerminal(p0); }}); }
+        if (one && r.isDir) { m.push_back({isBookmark(p0) ? IC_STARF : IC_STAR, isBookmark(p0) ? L"Retirer des signets" : L"Ajouter aux signets", L"", [=] { toggleBookmark(p0); }}); if (!remote || p0[0] == L's') m.push_back({IC_TERMINAL, L"Ouvrir un terminal ici", L"", [=] { remote ? remoteTerminal(*W, p0) : openTerminal(p0); }}); }
+        if (one && remote) { m.push_back({IC_PROPS, L"Droits...", L"Alt+Entrée", [=] { remoteMode(*W, p0, r.mode); }}); } else
         if (one && (r.ext == L"exe" || r.ext == L"msi" || r.ext == L"bat" || r.ext == L"cmd")) m.push_back({L"", L"Exécuter en administrateur", L"", [=] { openPath(W->h, p0, L"runas"); }});
-        if (one) m.push_back({IC_PROPS, L"Propriétés", L"Alt+Entrée", [=] { showProperties(W->h, p0); }});
+        if (one && !remote) m.push_back({IC_PROPS, L"Propriétés", L"Alt+Entrée", [=] { showProperties(W->h, p0); }});
     } else {
         m.push_back({IC_NEWFOLDER, L"Nouveau dossier", L"Ctrl+Maj+N", [=] { create(*W, *T, true); }});
         m.push_back({IC_DOC, L"Nouveau fichier texte", L"", [=] { create(*W, *T, false); }});
-        m.push_back({IC_PASTE, L"Coller", L"Ctrl+V", [=] { paste(*W, *T); }, false, clipHasFiles()});
+        m.push_back({IC_PASTE, L"Coller", L"Ctrl+V", [=] { paste(*W, *T); }, false, pasteReady()});
         sep();
         static const struct { const wchar_t* n; Sort s; bool desc; } S[] = {{L"Trier par nom", Sort::Name, false}, {L"Trier par date", Sort::Date, true}, {L"Trier par type", Sort::Type, false}, {L"Trier par taille", Sort::Size, true}, {L"Trier par dossier", Sort::Path, false}};
         for (auto& s : S) { if (s.s == Sort::Path && !t.res) continue; bool res = t.res != nullptr, on = (res ? t.rsort : t.sort) == s.s, down = res ? t.rdesc : t.desc; m.push_back({.icon = IC_SORT, .label = wstring(s.n) + (on ? down ? L" (décroissant)" : L" (croissant)" : L""), .fn = [=, &s] { bool d = on ? !down : s.desc; if (res) T->rdesc = d, T->rsort = s.s, runSearch(*T, false); else T->desc = d, T->sort = s.s, rebuild(*T); }, .on = on}); }
         sep(); auto flag = [&](const wchar_t* l, const wchar_t* k, bool Settings::*b) { m.push_back({.label = l, .keys = k, .fn = [=] { cfg.*b = !(cfg.*b); applySettings(); saveSettings(); }, .on = cfg.*b}); };
         flag(L"Extensions des fichiers", L"", &Settings::showExt); flag(L"Fichiers cachés", L"Ctrl+H", &Settings::showHidden); flag(L"Fichiers système", L"", &Settings::showSystem); flag(L"Récents en tête", L"", &Settings::recentFirst); sep();
         m.push_back({IC_REFRESH, L"Actualiser", L"F5", [=] { refresh(*T); }});
-        m.push_back({IC_TERMINAL, L"Ouvrir un terminal ici", L"", [=] { openTerminal(folder); }});
+        if (!remote || folder[0] == L's') m.push_back({IC_TERMINAL, L"Ouvrir un terminal ici", L"", [=] { remote ? remoteTerminal(*W, folder) : openTerminal(folder); }});
+        if (remote && !siteOf(folder)) m.push_back({IC_ADD, L"Enregistrer ce serveur...", L"", [=] { editServer(*W, -2); }});
         m.push_back({isBookmark(folder) ? IC_STARF : IC_STAR, isBookmark(folder) ? L"Retirer des signets" : L"Ajouter aux signets", L"Ctrl+B", [=] { toggleBookmark(folder); }});
-        m.push_back({IC_PROPS, L"Propriétés", L"", [=] { showProperties(W->h, folder); }});
+        if (!remote) m.push_back({IC_PROPS, L"Propriétés", L"", [=] { showProperties(W->h, folder); }});
     }
-    if (bg && !t.path.empty()) { m.insert(m.begin() + 4, {{.icon = IC_FLAT, .label = L"Tous les fichiers des sous-dossiers", .keys = L"Ctrl+Maj+E", .fn = [=] { setFlat(*W, *T, !T->flat); }, .on = t.flat}, {.icon = IC_FILTER, .label = L"Filtrer par type...", .keys = L"Ctrl+K", .fn = [=] { openKinds(*W, *T, x, y); }}, {.sep = true}}); }
-    if (!paths.empty() || !t.res) { sep(); m.push_back({IC_MORE, L"Menu Windows complet...", L"", [=] { nativeMenu(W->h, sp, paths, folder); }}); }
+    if (bg && remote) m.insert(m.begin() + 4, {{.icon = IC_FILTER, .label = L"Filtrer par type...", .keys = L"Ctrl+K", .fn = [=] { openKinds(*W, *T, x, y); }}, {.sep = true}});
+    else if (bg && !t.path.empty()) { m.insert(m.begin() + 4, {{.icon = IC_FLAT, .label = L"Tous les fichiers des sous-dossiers", .keys = L"Ctrl+Maj+E", .fn = [=] { setFlat(*W, *T, !T->flat); }, .on = t.flat}, {.icon = IC_FILTER, .label = L"Filtrer par type...", .keys = L"Ctrl+K", .fn = [=] { openKinds(*W, *T, x, y); }}, {.sep = true}}); }
+    if (!remote && (!paths.empty() || !t.res)) { sep(); m.push_back({IC_MORE, L"Menu Windows complet...", L"", [=] { nativeMenu(W->h, sp, paths, folder); }}); }
     openMenu(w, std::move(m), x, y);
 }
 
@@ -588,20 +609,21 @@ const vector<Cmd> commands = {
     {IC_FWD, L"Suivant", L"Alt+Droite", VK_RIGHT, M_ALT, [](Win& w) { goFwd(w.tab()); }},
     {IC_UP, L"Dossier parent", L"Alt+Haut", VK_UP, M_ALT, [](Win& w) { goUp(w.tab()); }},
     {IC_HOME, L"Accueil", L"Alt+Origine", VK_HOME, M_ALT, [](Win& w) { navigate(w.tab(), L""); }},
-    {IC_RENAME, L"Modifier l'adresse", L"Ctrl+L", 'L', M_CTRL, [](Win& w) { Tab& t = w.tab(); t.editPath = true; t.pathEdit.set(t.path, true); w.ui.focus = uid(&t, 4); }},
+    {IC_RENAME, L"Modifier l'adresse", L"Ctrl+L", 'L', M_CTRL, [](Win& w) { Tab& t = w.tab(); t.editPath = true; t.pathEdit.set(toUrl(t.path), true); w.ui.focus = uid(&t, 4); }},
+    {IC_GLOBE, L"Ajouter un serveur (SFTP, FTP)", L"", 0, 0, [](Win& w) { editServer(w, -1); }},
     {IC_REFRESH, L"Actualiser", L"F5", VK_F5, 0, [](Win& w) { refresh(w.tab()); if (w.tab().viaIndex()) runSearch(w.tab(), false); }},
     {IC_NEWFOLDER, L"Nouveau dossier", L"Ctrl+Maj+N", 'N', M_CTRL | M_SHIFT, [](Win& w) { create(w, w.tab(), true); }},
     {IC_STAR, L"Ajouter ou retirer le signet du dossier", L"Ctrl+B", 'B', M_CTRL, [](Win& w) { toggleBookmark(w.tab().path); }},
-    {IC_TERMINAL, L"Ouvrir un terminal ici", L"", 0, 0, [](Win& w) { if (!w.tab().path.empty()) openTerminal(w.tab().path); }},
+    {IC_TERMINAL, L"Ouvrir un terminal ici", L"", 0, 0, [](Win& w) { auto& p = w.tab().path; if (isRemote(p)) remoteTerminal(w, p); else if (!p.empty()) openTerminal(p); }},
     {IC_RENAME, L"Renommer", L"F2", VK_F2, 0, [](Win& w) { startRename(w, w.tab()); }, true},
-    {IC_COPY, L"Copier", L"Ctrl+C", 'C', M_CTRL, [](Win& w) { clipSetFiles(w.h, selectedPaths(w.tab()), false); app.cut.clear(); }, true},
-    {IC_CUT, L"Couper", L"Ctrl+X", 'X', M_CTRL, [](Win& w) { app.cut = selectedPaths(w.tab()); clipSetFiles(w.h, app.cut, true); }, true},
+    {IC_COPY, L"Copier", L"Ctrl+C", 'C', M_CTRL, [](Win& w) { copyPaths(w, selectedPaths(w.tab()), false); }, true},
+    {IC_CUT, L"Couper", L"Ctrl+X", 'X', M_CTRL, [](Win& w) { copyPaths(w, selectedPaths(w.tab()), true); }, true},
     {IC_PASTE, L"Coller", L"Ctrl+V", 'V', M_CTRL, [](Win& w) { paste(w, w.tab()); }, true},
-    {IC_LINK, L"Copier le chemin", L"Ctrl+Maj+C", 'C', M_CTRL | M_SHIFT, [](Win& w) { wstring s; for (auto& p : selectedPaths(w.tab())) s += (s.empty() ? L"" : L"\r\n") + p; if (s.empty()) s = w.tab().path; clipSetText(w.h, s); toast(w, L"Chemin copié"); }, true},
+    {IC_LINK, L"Copier le chemin", L"Ctrl+Maj+C", 'C', M_CTRL | M_SHIFT, [](Win& w) { wstring s; for (auto& p : selectedPaths(w.tab())) s += (s.empty() ? L"" : L"\r\n") + toUrl(p); if (s.empty()) s = toUrl(w.tab().path); clipSetText(w.h, s); toast(w, L"Chemin copié"); }, true},
     {IC_DELETE, L"Supprimer (corbeille)", L"Suppr", VK_DELETE, 0, [](Win& w) { remove(w, w.tab(), false); }, true},
     {IC_DELETE, L"Supprimer définitivement", L"Maj+Suppr", VK_DELETE, M_SHIFT, [](Win& w) { remove(w, w.tab(), true); }, true},
     {IC_CHECK, L"Tout sélectionner", L"Ctrl+A", 'A', M_CTRL, [](Win& w) { Tab& t = w.tab(); t.sel.clear(); int n = rowCount(t); t.sel.reserve(n); for (int i = 0; i < n; i++) t.sel.insert(rowKey(t, i)); t.selVersion++; }, true},
-    {IC_PROPS, L"Propriétés", L"Alt+Entrée", VK_RETURN, M_ALT, [](Win& w) { auto p = selectedPaths(w.tab()); if (p.empty()) p.push_back(w.tab().path); if (!p[0].empty()) w.deferred.push_back([h = w.h, s = p[0]] { showProperties(h, s); }); }, true},
+    {IC_PROPS, L"Propriétés", L"Alt+Entrée", VK_RETURN, M_ALT, [](Win& w) { Tab& t = w.tab(); if (isRemote(t.path)) { if (t.cursor >= 0 && t.cursor < rowCount(t) && !t.sel.empty()) { Row r = rowAt(t, t.cursor); remoteMode(w, r.path, r.mode); } return; } auto p = selectedPaths(t); if (p.empty()) p.push_back(w.tab().path); if (!p[0].empty()) w.deferred.push_back([h = w.h, s = p[0]] { showProperties(h, s); }); }, true},
     {IC_THEME, L"Thème clair / sombre", L"", 0, 0, [](Win&) { cfg.system = false; cfg.scheme = th.dark ? cfg.light : cfg.dark; applySettings(); saveSettings(); }},
     {IC_THEME, L"Changer la couleur d'accent", L"", 0, 0, [](Win&) { static const u32 C[] = {0x2E8BC9, 0xF2A626, 0x8B6CEF, 0x2FA572, 0xE0607E}; int i = 0; for (int k = 0; k < 5; k++) if (C[k] == (u32)cfg.accent) i = k; cfg.accent = (int)C[(i + 1) % 5]; applySettings(); saveSettings(); }},
     {IC_NET, L"Activer ou désactiver l'index des lecteurs réseau", L"", 0, 0, [](Win& w) {
@@ -632,13 +654,15 @@ void fillPalette(Win& w, const wstring& want) {
     if (!q.empty() && q[0] == L'>') { w.palTerms = {f.substr(1)}; cmds(f.substr(1), 200); return; }
     if (q.empty()) {  // rubriques repliables
         auto sec = [&](int i, const wchar_t* ic, const wchar_t* name, size_t n) { if (n) L.push_back({ic, name, L"", L"", L"", false, nullptr, i}); return n && !(app.palClosed & 1 << i); };
-        if (sec(0, IC_FOLDER, L"Emplacements", 1)) { item(L"Accueil", L"", true, L""); for (auto& p : app.places) item(p.name, p.path, true, shortPath(p.path)); }
+        if (sec(0, IC_FOLDER, L"Emplacements", 1)) { item(L"Accueil", L"", true, L""); for (auto& p : app.places) if (!isProfile(p)) item(p.name, p.path, true, shortPath(p.path)); }
         if (sec(1, IC_DRIVE, L"Disques", app.drives.size())) for (auto& d : app.drives) item(d.label, d.path, true, d.full.empty() ? d.path : d.full);
+        if (sec(5, IC_GLOBE, L"Serveurs", sites.size())) for (auto& s : sites) item(showLeaf(rootOf(s.at)), sitePath(s), true, toUrl(rootOf(s.at)));
         if (sec(2, IC_STARF, L"Signets", app.bookmarks.size())) for (auto& b : app.bookmarks) item(showLeaf(b), b, true, shortPath(b));
         if (sec(3, IC_CLOCK, L"Dossiers récents", app.recents.size())) for (auto& r : app.recents) item(showLeaf(r), r, true, shortPath(r));
         if (sec(4, IC_DOC, L"Fichiers récents", app.recentFiles.size())) for (auto& r : app.recentFiles) item(leafOf(r), r, false, shortPath(r));
         return;
     }
+    if (wstring u, pw; f.rfind(L"sftp:", 0) == 0 || f.rfind(L"ftp:", 0) == 0 || f.rfind(L"ftps:", 0) == 0) { if (q.find(L"//") != wstring::npos && fromUrl(q, u, pw)) L.push_back({IC_GLOBE, L"Se connecter à " + showLeaf(remoteRoot(u)), L"", L"", L"Entrée", false, [=] { navigate(W->tab(), q); }}); return; }  // on ne se connecte pas pendant la frappe
     if (isPathQuery(q)) {  // saisie d'un chemin : contenu du dossier, filtré par ce qui suit le dernier séparateur
         size_t s = q.find_last_of(L"\\/"); wstring dir = normalize(s == wstring::npos ? q : q.substr(0, s + 1)), part = s == wstring::npos ? L"" : foldWide(q.substr(s + 1)); if (!part.empty()) w.palTerms = {part};
         if (!w.palJob || w.palDir != dir) w.palDir = dir, w.palJob = listAsync(dir);
@@ -658,7 +682,7 @@ void fillPalette(Win& w, const wstring& want) {
     // d'abord ce que l'utilisateur connaît : emplacements, signets, récents
     std::unordered_set<wstring> seen; struct Hit { int score; wstring title, path; bool dir; }; vector<Hit> hits;
     auto known = [&](const wstring& title, const wstring& p, bool dir) { if (!seen.insert(foldWide(p)).second) return; int a = fuzzy(f, foldWide(title)), s = a == 0 ? 0 : a > 0 && a < 100 ? 1 : foldWide(shortPath(p)).find(f) != wstring::npos ? 2 : a >= 0 && f.size() > 2 ? 3 : -1; if (s >= 0) hits.push_back({s, title, p, dir}); else seen.erase(foldWide(p)); };
-    for (auto& p : app.places) known(p.name, p.path, true); for (auto& d : app.drives) known(d.label, d.path, true); for (auto& b : app.bookmarks) known(showLeaf(b), b, true); for (auto& r : app.recents) known(showLeaf(r), r, true); for (auto& r : app.recentFiles) known(leafOf(r), r, false);
+    for (auto& s : sites) known(showLeaf(rootOf(s.at)), sitePath(s), true); for (auto& p : app.places) known(p.name, p.path, true); for (auto& d : app.drives) known(d.label, d.path, true); for (auto& b : app.bookmarks) known(showLeaf(b), b, true); for (auto& r : app.recents) known(showLeaf(r), r, true); for (auto& r : app.recentFiles) known(leafOf(r), r, false);
     std::stable_sort(hits.begin(), hits.end(), [](auto& a, auto& b) { return a.score < b.score; }); if (hits.size() > 6) { for (size_t i = 6; i < hits.size(); i++) seen.erase(foldWide(hits[i].path)); hits.resize(6); }
     for (auto& h : hits) item(h.title, h.path, h.dir, shortPath(h.path));
     if (f.size() > 2) cmds(f, 3);
@@ -687,7 +711,7 @@ static void writeNode(std::ostream& o, Node* n) {
     o << "panel " << n->panel->cur << ' ' << n->panel->tabs.size() << '\n';
     for (auto& t : n->panel->tabs) o << "tab " << (int)t->view << ' ' << t->icon << ' ' << (int)t->sort << ' ' << t->desc << ' ' << toUtf8(t->path) << '\n';
 }
-static void writeFile(const wstring& f, const string& s) {
+void writeFile(const wstring& f, const string& s) {
     wstring tmp = f + L".tmp"; bool ok; { Handle h(CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); DWORD n; ok = h && WriteFile(h.h, s.data(), (DWORD)s.size(), &n, nullptr); }
     if (ok) MoveFileExW(tmp.c_str(), f.c_str(), MOVEFILE_REPLACE_EXISTING);
 }

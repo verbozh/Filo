@@ -18,7 +18,7 @@ struct Input {  // état vu par une passe ; les fronts (pressed, key...) ne dure
 };
 
 struct TextEdit {
-    wstring s; int caret = 0, anchor = 0; float scroll = 0;
+    wstring s; int caret = 0, anchor = 0; float scroll = 0; bool secret = false;  // secret : affiché en points, jamais copié
     void set(const wstring& v, bool selectAll = false) { s = v; caret = (int)v.size(); anchor = selectAll ? 0 : caret; scroll = 0; }
     void insert(wstring_view t);
     int lo() const { return std::min(caret, anchor); }

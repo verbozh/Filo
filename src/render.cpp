@@ -137,11 +137,11 @@ float Gfx::text(Rect r, wstring_view s, Font f, Color c, Align a) {
     }
     return w;
 }
-void Gfx::paragraph(Rect r, wstring_view s, Font f, Color c) {
-    if (!on || s.empty()) return;
-    ComPtr<IDWriteTextLayout> l; dw->CreateTextLayout(s.data(), (UINT32)s.size(), fmt[f].Get(), r.w, r.h, &l); if (!l) return;
-    l->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
-    dc->DrawTextLayout({r.x, r.y}, l.Get(), ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+float Gfx::paragraph(Rect r, wstring_view s, Font f, Color c, bool draw) {
+    ComPtr<IDWriteTextLayout> l; if (s.empty()) return 0; dw->CreateTextLayout(s.data(), (UINT32)s.size(), fmt[f].Get(), r.w, 10000, &l); if (!l) return 0;
+    l->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK); l->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR); DWRITE_TEXT_METRICS m{}; l->GetMetrics(&m);
+    if (on && draw) dc->DrawTextLayout({r.x, r.y}, l.Get(), ink(c), D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    return std::ceil(m.height);
 }
 int Gfx::hitIndex(wstring_view s, Font f, float x) {
     if (s.empty() || x <= 0) return 0;
