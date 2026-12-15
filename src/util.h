@@ -126,6 +126,8 @@ int naturalCmp(const wchar_t* a, const wchar_t* b);  // « 2 » avant « 10 », 
 wstring lastErrorText(DWORD e);
 wstring appDataDir(bool local);
 const wstring& profileName();  // variable FILO_PROFILE : réglages, index et instance séparés (tests)
+bool newerVersion(const wstring& tag, const wstring& mine);  // « v0.4.0 » après « 0.3.0 » ; faux si l'une est illisible
+wstring latestRelease();       // dernière version publiée sur GitHub (« v0.4.0 »), vide si injoignable
 
 // Langue de l'interface : le français si Windows est en français, l'anglais sinon (FILO_LANG=fr ou en pour forcer).
 bool english();

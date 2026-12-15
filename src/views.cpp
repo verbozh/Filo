@@ -54,6 +54,11 @@ static void drawSidebar(Win& w, Rect r) {
     ui->tooltip({top.r() - 30, by, 28, 28}, tr(L"Masquer la barre latérale (Ctrl+Maj+B)"));
 
     Rect foot = r.cutB(34); if (ui->hover(foot)) gfx.fill(foot.inset(6, 3), th.hover, 6); bool scan = app.engine.scanning > 0;
+    if (!app.newVersion.empty() && cfg.updates) {  // discret : une ligne au-dessus de l'état de l'index
+        Rect nv = r.cutB(30); if (ui->hover(nv)) gfx.fill(nv.inset(6, 2), th.hover, 6); Rect nx = nv.inset(16, 0); gfx.text(nx.cutL(18), IC_DOWNLOAD, F_ICON_S, th.accent);
+        gfx.text(nx, trf(L"Filo {} est disponible", {app.newVersion.substr(app.newVersion[0] == L'v')}), F_SMALL, th.text);
+        if (ui->clicked(uid(&w, 12), nv)) w.deferred.push_back([] { openNewVersion(); }); ui->tooltip(nv, tr(L"Ouvrir la page de téléchargement sur GitHub"));
+    }
     Rect fx = foot.inset(16, 0); gfx.text(fx.cutL(18), scan ? IC_REFRESH : IC_BOLT, F_ICON_S, scan ? th.dim : th.faint);
     gfx.text(fx, scan ? tr(L"Indexation... ") + fmtCount(app.engine.scanned()) : app.indexTotal ? trf(L"{} éléments indexés", {fmtCount(app.indexTotal)}) : wstring(tr(L"Préparation de l'index")), F_SMALL, th.dim);
     if (ui->clicked(uid(&w, 11), foot)) w.deferred.push_back([&w] { openOptions(w, L"index"); });
@@ -78,13 +83,18 @@ static void drawSidebar(Win& w, Rect r) {
         ui->dropZone(e, path);
         if (ui->clicked(uid(&w, 22, id), e)) goTo(w, path);
         if (ui->clicked(uid(&w, 22, id), e, 2)) goNewTab(w, path);
+        if (id >= 200 && id < 300 && ui->clicked(uid(&w, 23, id), e, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, path, mx, my] { driveMenu(w, path, mx, my); }); }
         if (id < 400) return; if (online(path)) gfx.fill({e.r() - 16, e.y + e.h / 2 - 3, 6, 6}, th.accent, 3); ui->tooltip(e, toUrl(remoteRoot(path)) + (online(path) ? tr(L", connecté") : L""));
         if (ui->clicked(uid(&w, 23, id), e, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, id, mx, my] { serverMenu(w, id - 400, mx, my); }); }
     };
     entry(1, tr(L"Accueil"), L""); y += 6;
     if (!app.bookmarks.empty()) { if (section(tr(L"Signets"), 1)) { int i = 0; for (auto& b : app.bookmarks) entry(100 + i++, showLeaf(b), b, nullptr, true); } y += 4; }
     if (section(tr(L"Emplacements"), 4)) { int i = 0; for (auto& p : app.places) if (!isProfile(p)) entry(300 + i++, p.name, p.path); }
-    y += 4; if (section(tr(L"Disques"), 2)) { int i = 0; for (auto& d : app.drives) entry(200 + i++, d.label, d.path, &d); }
+    y += 4; if (section(tr(L"Disques"), 2)) {
+        int i = 0; for (auto& d : app.drives) entry(200 + i++, d.label, d.path, &d);
+        Rect e{r.x + 6, y, r.w - 10, 30}; y += 30; bool h = ui->hover(e); if (h) gfx.fill(e.inset(0, 1), th.hover, 6); Rect x = e.inset(10, 0); gfx.text(x.cutL(24), IC_ADD, F_ICON_S, h ? th.text : th.faint); gfx.text(x, tr(L"Connecter un lecteur réseau"), F_UI, h ? th.text : th.dim);
+        if (ui->clicked(uid(&w, 25), e)) w.deferred.push_back([&w] { connectDrive(w); });
+    }
     y += 4; if (section(tr(L"Serveurs"), 8)) {
         for (int i = 0; i < (int)sites.size(); i++) entry(400 + i, showLeaf(rootOf(sites[i].at)), sitePath(sites[i]));
         Rect e{r.x + 6, y, r.w - 10, 30}; y += 30; bool h = ui->hover(e); if (h) gfx.fill(e.inset(0, 1), th.hover, 6); Rect x = e.inset(10, 0); gfx.text(x.cutL(24), IC_ADD, F_ICON_S, h ? th.text : th.faint); gfx.text(x, tr(L"Ajouter un serveur"), F_UI, h ? th.text : th.dim);
@@ -361,6 +371,7 @@ static void drawDetails(Win& w, Tab& t, Rect r) {
     // --- lignes
     Rect body = r; int n = rowCount(t); const float ROW = (float)cfg.row; t.cols = 1; t.rowH = ROW; ui->clip(body); scrollList(t, body, n * ROW + 8, ROW * 3);
     int a = std::max(0, (int)(t.scroll / ROW)), z = std::min(n, a + (int)(body.h / ROW) + 2); bool focused = &w.tab() == &t;
+    u64 big = 0; if (sz && n && (res ? t.rsort : t.sort) == Sort::Size) big = std::max(rowAt(t, 0).size, rowAt(t, n - 1).size);  // trié par taille : une barre par ligne, le plus gros faisant toute la largeur
     for (int i = a; i < z; i++) {
         Rect b{body.x, body.y + i * ROW - t.scroll, body.w - 4, ROW}; Row row = rowAt(t, i); bool sel = t.sel.count(row.key), h = ui->hover(b) && !t.band; rowBack(b.inset(4, 0), sel, h, focused, focused && i == t.cursor && t.sel.size() != 1, i & 1, 5);
         float al = row.hidden || isCut(row) ? .5f : 1; Color tc = fade(th.text, al), dc = fade(sel ? th.text : th.dim, al * (sel ? .85f : 1)); Rect x = b;
@@ -370,7 +381,7 @@ static void drawDetails(Win& w, Tab& t, Rect r) {
         if (ren) renameBox(w, t, {nr.x - 6, nr.y + 1, std::min(nr.w + 6, std::max(180.f, gfx.width(t.rename.s, F_UI) + 40)), nr.h - 2}); else drawName(t, row, nr, tc, &dc);
         if (dt) { Rect c = x.cutL(app.colDate); gfx.text(c.inset(8, 0), cfg.nearDates ? fmtWhen(row.mtime) : fmtDate(row.mtime), F_SMALL, dc); if (cfg.nearDates) ui->tooltip(c, fmtDate(row.mtime)); }
         if (ty) { static const wstring dir = ::tr(L"Dossier"); gfx.text(x.cutL(app.colType).inset(8, 0), row.isDir ? dir : typeName(row.ext), F_SMALL, dc); }
-        if (sz && row.sized && !isLink(row)) gfx.text(x.cutL(app.colSize).inset(8, 0), fmtSize(row.size), F_SMALL, dc, A_RIGHT);
+        if (sz && row.sized && !isLink(row)) { Rect c = x.cutL(app.colSize).inset(8, 0); if (float bw = big ? (c.w + 8) * (float)((double)row.size / big) : 0; bw >= 3) gfx.fill({c.x - 4, c.y + 5, bw, c.h - 10}, fade(th.accent, .22f * al), 3); gfx.text(c, fmtSize(row.size), F_SMALL, dc, A_RIGHT); }
     }
     backgroundInput(w, t, body, [&](int i) { return Rect{body.x, body.y + i * ROW, body.w, ROW}; });
     ui->unclip();
@@ -423,6 +434,7 @@ static void drawHome(Win& w, Tab& t, Rect r) {
         int n = id++; if (dir) ui->dropZone(b, p);
         if (ui->clicked(uid(&t, 60, n), b)) w.deferred.push_back([&w, &t, p, dir] { if (dir) navigate(t, p); else openFile(w, p); }); if (dir && ui->clicked(uid(&t, 60, n), b, 2)) goNewTab(w, p);
         if (kind >= 0 && ui->clicked(uid(&t, 62, n), b, 1)) { float mx = ui->in.mx, my = ui->in.my; w.deferred.push_back([&w, &t, p, dir, kind, mx, my] {
+            if (p.size() == 3 && p[1] == L':') { driveMenu(w, p, mx, my); return; }  // carte d'un disque
             Win* W = &w; Tab* T = &t; vector<MenuItem> m; m.push_back({L"", tr(L"Ouvrir"), L"", [=] { if (dir) navigate(*T, p); else openFile(*W, p); }}); if (dir) m.push_back({IC_ADD, tr(L"Ouvrir dans un nouvel onglet"), L"Clic milieu", [=] { openTab(*W, *W->focus, p); }});
             if (p.size() > 3) m.push_back({IC_FOLDER, tr(L"Afficher dans son dossier"), L"", [=] { navigate(*T, parentOf(p)); T->wantSelect = {leafOf(p)}; refresh(*T); }});
             if (dir && p.size() > 3 && kind != 4) { bool mark = isBookmark(p); m.push_back({mark ? IC_STARF : IC_STAR, mark ? tr(L"Retirer des signets") : tr(L"Ajouter aux signets"), L"", [=] { toggleBookmark(p); }}); }

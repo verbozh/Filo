@@ -1,5 +1,6 @@
 #include "util.h"
 #include <shlobj.h>
+#include <winhttp.h>
 
 const u16* foldTable() {
     static const vector<u16> table = [] {
@@ -137,6 +138,27 @@ const wstring& profileName() {
     static const wstring p = [] { wchar_t b[64]; DWORD n = GetEnvironmentVariableW(L"FILO_PROFILE", b, 64); return n && n < 64 ? L"-" + wstring(b, n) : wstring(); }();
     return p;
 }
+static vector<int> versionParts(const wstring& v) {
+    vector<int> o; size_t i = !v.empty() && (v[0] == L'v' || v[0] == L'V');
+    while (i < v.size()) { if (!iswdigit(v[i]) || o.size() > 8) return {}; int n = 0; while (i < v.size() && iswdigit(v[i]) && n < 100000) n = n * 10 + (v[i++] - L'0'); o.push_back(n); if (i < v.size() && (v[i++] != L'.' || i == v.size())) return {}; }
+    return o;
+}
+bool newerVersion(const wstring& tag, const wstring& mine) { auto a = versionParts(tag), b = versionParts(mine); if (a.empty() || b.empty()) return false; a.resize(std::max(a.size(), b.size())); b.resize(a.size()); return a > b; }
+// Une requête à l'API publique de GitHub. Elle ne transmet que « Filo/version » comme nom de programme.
+wstring latestRelease() {
+    string body; HINTERNET s = WinHttpOpen(L"Filo/" APP_VERSION, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0), c = nullptr, r = nullptr;
+    if (s) WinHttpSetTimeouts(s, 10000, 10000, 10000, 10000), c = WinHttpConnect(s, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+    if (c) r = WinHttpOpenRequest(c, L"GET", L"/repos/verbozh/Filo/releases/latest", nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+    if (r && WinHttpSendRequest(r, L"Accept: application/vnd.github+json\r\n", (DWORD)-1, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr)) {
+        DWORD code = 0, n = sizeof code; WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &n, WINHTTP_NO_HEADER_INDEX);
+        if (code == 200) for (char b[8192]; body.size() < (1 << 20);) { DWORD k = 0; if (!WinHttpReadData(r, b, sizeof b, &k) || !k) break; body.append(b, k); }
+    }
+    for (HINTERNET h : {r, c, s}) if (h) WinHttpCloseHandle(h);
+    size_t a = body.find("\"tag_name\""); if (a == string::npos) return L""; a = body.find('"', body.find(':', a)); if (a == string::npos) return L"";
+    size_t e = body.find('"', a + 1); if (e == string::npos || e - a > 32) return L""; wstring t = toWide(body.substr(a + 1, e - a - 1));
+    return versionParts(t).empty() ? L"" : t;
+}
+
 wstring appDataDir(bool local) {
     PWSTR p = nullptr; wstring r;
     if (SUCCEEDED(SHGetKnownFolderPath(local ? FOLDERID_LocalAppData : FOLDERID_RoamingAppData, 0, nullptr, &p))) r = p;

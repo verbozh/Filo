@@ -42,12 +42,26 @@ struct Conn {  // une connexion ne sert qu'à un thread à la fois ; seul abort(
     virtual void touch(const string& p, u32 mtime) = 0;
     using Sink = std::function<bool(const char*, size_t)>;            // faux = assez lu
     using Source = std::function<size_t(char*, size_t)>;              // 0 = fin
-    virtual void get(const string& p, const Sink& to) = 0;
-    virtual void put(const string& p, const Source& from, const RItem* old) = 0;  // old : fichier remplacé
+    using Resume = std::function<bool(u64)>;                          // un envoi coupé a laissé n octets : vrai si la source a pu s'y placer (0 : tout reprendre)
+    virtual void get(const string& p, const Sink& to, u64 at = 0) = 0;  // at : reprendre à cet octet
+    virtual void put(const string& p, const Source& from, const RItem* old, const Resume& resume = {}) = 0;  // old : fichier remplacé ; resume : reprendre un envoi coupé
 };
 std::unique_ptr<Conn> sftpConn(const Login& l);
 std::unique_ptr<Conn> ftpConn(const Login& l);
 std::unique_ptr<Conn> zipConn(const wstring& archive);                    // lecture seule
+u32 crc32(u32 crc, const void* p, size_t n);                              // crc32(0, ...) pour commencer
+
+// Écrit une archive .zip, entrée par entrée, dans un fichier ouvert en écriture. Les gros fichiers sont compressés par morceaux sur tous les cœurs.
+struct ZipWriter {
+    explicit ZipWriter(HANDLE out) : h(out) {}
+    void dir(const string& name, u32 mtime);                              // « a/b/ »
+    void file(const string& name, u32 mtime, HANDLE src, const std::atomic<bool>& stop, const std::function<void(u64)>& step);  // en cas d'échec, l'entrée est retirée
+    void finish();                                                        // table des matières
+private:
+    struct Cd { string name; u64 off = 0, csize = 0, usize = 0; u32 crc = 0, mtime = 0; u16 method = 0; bool dir = false; };
+    HANDLE h; u64 at = 0; vector<Cd> cd;
+    void write(const void* p, size_t n); void seek(u64 p);
+};
 bool parseListLine(const string& line, RItem& o, int year, int month);   // réponses LIST, formats Unix et Windows
 bool parseMlsdLine(const string& line, RItem& o);
 string joinServer(const string& dir, const string& name);

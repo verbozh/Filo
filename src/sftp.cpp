@@ -176,9 +176,9 @@ struct Sftp : Conn {
     void touch(const string& p, u32 t) override { ok(SETSTAT, Buf().str(p).n(8).n(t).n(t).s); }
 
     // ---- contenu : jusqu'à WINDOW demandes en vol, sinon le débit serait limité par l'aller-retour
-    void get(const string& p, const Sink& to) override {
+    void get(const string& p, const Sink& to, u64 at) override {
         string h = handle(OPEN, Buf().str(p).n(1).n(0).s); u64 size = 0; { string a; if (call(FSTAT, Buf().str(h).s, a) == ATTRS) { Rd r{a}; RItem i; attrs(r, i); size = i.size; } }
-        struct Part { u64 off; u32 len; }; std::unordered_map<u32, Part> fly; std::map<u64, string> ready; u64 next = 0, done = 0; bool end = false, enough = false; wstring bad;
+        struct Part { u64 off; u32 len; }; std::unordered_map<u32, Part> fly; std::map<u64, string> ready; u64 next = at, done = at; bool end = false, enough = false; wstring bad;
         auto ask = [&](u64 off, u32 len) { fly[send(READ, Buf().str(h).q(off).n(len).s)] = {off, len}; };
         for (;;) {
             while (!end && !enough && bad.empty() && fly.size() + ready.size() < WINDOW && (next < size || fly.empty())) ask(next, CHUNK), next += CHUNK;  // au-delà de la taille annoncée : une demande à la fois
@@ -190,8 +190,8 @@ struct Sftp : Conn {
         }
         close(h); if (!bad.empty()) throw RemoteError{bad}; if (!enough && !ready.empty()) throw RemoteError{L"fichier modifié pendant la lecture"};
     }
-    void write(const string& h, const Source& from) {
-        std::unordered_set<u32> fly; u64 off = 0; string c(CHUNK, 0); bool end = false; wstring bad; std::exception_ptr halt;
+    void write(const string& h, const Source& from, u64 off = 0) {
+        std::unordered_set<u32> fly; string c(CHUNK, 0); bool end = false; wstring bad; std::exception_ptr halt;
         for (;;) {
             while (!end && fly.size() < WINDOW) { size_t n = 0; try { while (n < CHUNK && !end) { size_t k = from(c.data() + n, CHUNK - n); if (!k) end = true; n += k; } } catch (RemoteError&) { halt = std::current_exception(); end = true; break; } if (n) fly.insert(send(WRITE, Buf().str(h).q(off).str({c.data(), n}).s)), off += n; }
             if (fly.empty()) break;
@@ -202,9 +202,10 @@ struct Sftp : Conn {
     }
     // Un fichier arrive sous un nom provisoire : on n'en laisse jamais un à moitié écrit. Celui qu'on remplace garde ses droits et son propriétaire ;
     // quand c'est impossible autrement (lien, autre propriétaire, dossier protégé), on écrit directement dedans.
-    void put(const string& p, const Source& from, const RItem* old) override {
-        const string tmp = p + ".filopart"; string h; bool direct = old && old->link;
-        if (!direct) {
+    void put(const string& p, const Source& from, const RItem* old, const Resume& resume) override {
+        const string tmp = p + ".filopart"; string h; bool direct = old && old->link; u64 at = 0;
+        if (!direct && resume) { RItem i; if (stat(tmp, i, false) && !i.dir && !i.link && i.size && resume(i.size)) try { h = handle(OPEN, Buf().str(tmp).n(2).n(0).s); at = i.size; } catch (RemoteError& e) { if (e.lost) throw; resume(0); } }  // la suite s'ajoute au fichier provisoire laissé par la connexion perdue
+        if (!direct && h.empty()) {
             auto make = [&] { Buf b; b.str(tmp).n(2 | 8 | 32).n(old ? 4 : 0); if (old) b.n(old->mode); return handle(OPEN, b.s); };  // écrire, créer, refuser un fichier déjà là
             try { h = make(); } catch (RemoteError& e) { if (e.lost) throw; try { unlink(tmp); h = make(); } catch (RemoteError& e2) { if (e2.lost) throw; if (!old) throw RemoteError{e.text}; direct = true; } }
             if (!direct && old && old->uid != ~0u) { string s; RItem i; if (call(FSTAT, Buf().str(h).s, s) == ATTRS) { Rd r{s}; attrs(r, i); } if (i.uid != old->uid || i.gid != old->gid) { close(h); unlink(tmp); direct = true; } }
@@ -212,7 +213,7 @@ struct Sftp : Conn {
         if (direct) { h = handle(OPEN, Buf().str(p).n(2 | 8 | 16).n(0).s); try { write(h, from); } catch (RemoteError& e) { if (!e.lost) close(h); throw; } close(h); return; }
         bool opened = true, kept = false;
         try {
-            write(h, from); opened = false; close(h); if (old) chmod(tmp, old->mode);
+            write(h, from, at); opened = false; close(h); if (old) chmod(tmp, old->mode);
             if (!old) rename(tmp, p); else if (posix) ok(EXTENDED, Buf().str("posix-rename@openssh.com").str(tmp).str(p).s);
             else { unlink(p); kept = true; rename(tmp, p); }
         } catch (RemoteError& e) {

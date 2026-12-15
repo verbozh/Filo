@@ -142,13 +142,14 @@ struct Ftp : Conn {
     void must(const string& c) { string t; int k = cmd(c, t); if (k / 100 != 2) throw RemoteError{why(k, t), k == 421}; }
 
     // ---- données : toujours en mode passif, vers l'adresse du serveur déjà connecté
-    void data(Link& d, const string& command) {
+    bool data(Link& d, const string& command, u64 rest = 0) {  // vrai si le serveur a accepté de commencer à l'octet rest
         string t; int port = 0; if (epsv) { int c = cmd("EPSV", t); size_t a = t.find("|||"); if (c == 229 && a != string::npos) port = atoi(t.c_str() + a + 3); else epsv = false; }
         if (!port) { int c = cmd("PASV", t), v[6]; size_t a = t.find_first_of("0123456789", 4); if (c != 227 || a == string::npos || sscanf_s(t.c_str() + a, "%d,%d,%d,%d,%d,%d", v, v + 1, v + 2, v + 3, v + 4, v + 5) != 6) throw RemoteError{L"le serveur refuse le mode passif"}; port = v[4] * 256 + v[5]; }
         if (port < 1 || port > 65535) lost(L"Réponse du serveur illisible"); sockaddr_storage a = peer; (a.ss_family == AF_INET6 ? ((sockaddr_in6*)&a)->sin6_port : ((sockaddr_in*)&a)->sin_port) = htons((u16)port);
         SOCKET s = dial((sockaddr*)&a, peerLen, 15000); check(); if (s == INVALID_SOCKET) lost(trf(L"La connexion de données est bloquée, sans doute par un pare-feu (port {})", {std::to_wstring(port)}));
-        d.s = s; d.stop = &aborted; reg(s); check(); int c = cmd(command, t); if (c / 100 != 1) { drop(d); throw RemoteError{why(c, t), c == 421}; }
+        d.s = s; d.stop = &aborted; reg(s); check(); bool from = rest && cmd("REST " + std::to_string(rest), t) == 350; int c = cmd(command, t); if (c / 100 != 1) { drop(d); throw RemoteError{why(c, t), c == 421}; }
         if (tls) { d.startTls(creds, host); if (d.cert() != print) lost(L"Le certificat de la connexion de données ne correspond pas"); }
+        return from;
     }
     void done(bool cut = false) { string t; int c = reply(t); if (c / 100 != 2 && !(cut && (c == 426 || c == 451 || c == 550))) throw RemoteError{why(c, t), c == 421}; }
 
@@ -174,12 +175,13 @@ struct Ftp : Conn {
     void rename(const string& a, const string& b) override { string t; int c = cmd("RNFR " + a, t); if (c / 100 != 3) throw RemoteError{why(c, t)}; must("RNTO " + b); }
     void chmod(const string& p, u32 mode) override { char b[16]; sprintf_s(b, "%03o", mode); string t; int c = cmd(string("SITE CHMOD ") + b + " " + p, t); if (c / 100 != 2) throw RemoteError{L"ce serveur ne permet pas de changer les droits"}; }
     void touch(const string& p, u32 u) override { if (!mfmt) return; FILETIME f; u64 v = unixToFt(u); f.dwLowDateTime = (DWORD)v; f.dwHighDateTime = (DWORD)(v >> 32); SYSTEMTIME s; FileTimeToSystemTime(&f, &s); char b[32]; sprintf_s(b, "%04d%02d%02d%02d%02d%02d", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond); string t; cmd(string("MFMT ") + b + " " + p, t); }
-    void get(const string& p, const Sink& to) override {
-        Link d; data(d, "RETR " + p); struct G { Ftp& f; Link& d; ~G() { f.drop(d); } } g{*this, d}; vector<char> b(65536); bool cut = false;
-        while (size_t n = d.read(b.data(), b.size())) { check(); if (!to(b.data(), n)) { cut = true; break; } } check(); drop(d); done(cut);
+    void get(const string& p, const Sink& to, u64 at) override {
+        Link d; u64 skip = data(d, "RETR " + p, at) ? 0 : at; struct G { Ftp& f; Link& d; ~G() { f.drop(d); } } g{*this, d}; vector<char> b(65536); bool cut = false;  // sans REST : on lit et on jette le début
+        while (size_t n = d.read(b.data(), b.size())) { check(); size_t k = (size_t)std::min<u64>(skip, n); skip -= k; if (n > k && !to(b.data() + k, n - k)) { cut = true; break; } } check(); drop(d); done(cut);
     }
-    void put(const string& p, const Source& from, const RItem* old) override {
-        Link d; data(d, "STOR " + p); struct G { Ftp& f; Link& d; ~G() { f.drop(d); } } g{*this, d}; vector<char> b(65536);
+    void put(const string& p, const Source& from, const RItem* old, const Resume& resume) override {
+        Link d; u64 at = 0; if (resume) { RItem i; if (stat(p, i, true) && !i.dir && i.size && resume(i.size)) at = i.size; }  // reprise : le fichier coupé est complété
+        if (!at) data(d, "STOR " + p); else try { data(d, "APPE " + p); } catch (RemoteError& e) { if (e.lost) throw; resume(0); data(d, "STOR " + p); } struct G { Ftp& f; Link& d; ~G() { f.drop(d); } } g{*this, d}; vector<char> b(65536);
         try { while (size_t n = from(b.data(), b.size())) { check(); d.write(b.data(), n); } }
         catch (RemoteError& e) { if (e.lost) throw; drop(d); string t; reply(t); if (!old) cmd("DELE " + p, t); throw; }  // annulé : pas de fichier à moitié écrit
         d.finish(creds); char c[1024]; try { while (d.read(c, sizeof c)) {} } catch (RemoteError&) {} check(); drop(d); done();  // le serveur ferme quand il a tout reçu

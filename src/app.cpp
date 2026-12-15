@@ -1,4 +1,5 @@
 #include "app.h"
+#include "servers.h"
 #include <shellapi.h>
 #include <dbt.h>
 #include <fstream>
@@ -259,6 +260,30 @@ void toggleExpand(Win& w, Tab& t, const wstring& path) {
     rebuild(t); pruneSel(t);
 }
 float zoomOf(const Tab& t) { return t.view == View::Details ? 0.f : t.view == View::List ? 10.f : t.view == View::Columns ? 20.f : 30 + (t.icon - 48) / (256 - 48) * 70; }
+// Ce qui prend de la place : détails, du plus gros au plus petit. Les tailles des dossiers viennent de l'index.
+void spaceView(Tab& t) { setZoom(t, 0); if (t.res) { t.rdesc = true; t.rsort = Sort::Size; runSearch(t, false); } else { t.desc = true; t.sort = Sort::Size; rebuild(t); } }
+// ================================================================ nouvelle version
+// version.txt : date de la dernière consultation, dernière version vue, version dont on ne parle plus.
+static std::mutex verM;
+static vector<wstring> verState() { vector<wstring> v; std::wifstream in((appDataDir(false) + L"\\version.txt").c_str()); for (wstring l; v.size() < 3 && std::getline(in, l);) v.push_back(l); v.resize(3); return v; }
+static void verSave(const vector<wstring>& v) { std::wofstream o((appDataDir(false) + L"\\version.txt").c_str()); for (auto& l : v) o << l << L"\n"; }
+void watchUpdates() {
+    std::thread([] {
+        Sleep(20000);
+        for (;; Sleep(3600 * 1000)) {
+            if (!cfg.updates) continue; wstring tag;
+            { std::lock_guard g(verM); auto v = verState(); long long now = (long long)time(nullptr), last = _wtoi64(v[0].c_str()); tag = v[1];
+              if (now - last >= 86400 || now < last) { v[0] = std::to_wstring(now); verSave(v); wstring t = latestRelease(); if (!t.empty()) v[1] = tag = t; verSave(v); }
+              if (!newerVersion(tag, APP_VERSION) || tag == v[2]) continue; }
+            onUi([tag] { app.newVersion = tag; invalidateAll(); });
+        }
+    }).detach();
+}
+void openNewVersion() {
+    ShellExecuteW(nullptr, L"open", L"https://github.com/verbozh/Filo/releases/latest", nullptr, nullptr, SW_SHOWNORMAL);
+    { std::lock_guard g(verM); auto v = verState(); v[2] = app.newVersion; verSave(v); } app.newVersion.clear(); invalidateAll();
+}
+
 void setZoom(Tab& t, float z) {
     z = std::clamp(z, 0.f, 100.f); t.view = z < 5 ? View::Details : z < 15 ? View::List : z < 25 ? View::Columns : View::Grid; if (t.view == View::Grid) t.icon = 48 + (std::max(z, 30.f) - 30) / 70 * (256 - 48);
     if (z >= 15 && !t.subs.empty()) { t.subs.clear(); watch(t); rebuild(t); pruneSel(t); }
@@ -537,6 +562,11 @@ void fileMenu(Win& w, Tab& t, float x, float y, bool bg) {
         m.push_back({IC_COPY, tr(L"Copier"), L"Ctrl+C", [=] { copyPaths(*W, paths, false); }});
         if (one && r.isDir) m.push_back({IC_PASTE, tr(L"Coller dans ce dossier"), L"", [=] { vector<wstring> f; bool c; if (pasteFrom(*W, f, c)) runOp(*W, c ? Op::Move : Op::Copy, f, p0); }, false, pasteReady()});
         m.push_back({IC_LINK, one ? tr(L"Copier le chemin") : tr(L"Copier les chemins"), L"Ctrl+Maj+C", [=] { wstring s; for (auto& p : paths) s += (s.empty() ? L"" : L"\r\n") + toUrl(p); clipSetText(W->h, s); toast(*W, tr(L"Chemin copié")); }});
+        if (std::none_of(paths.begin(), paths.end(), [](auto& p) { return isRemote(p); })) {
+            const bool zips = paths.size() <= 50 && std::all_of(paths.begin(), paths.end(), [](auto& p) { DWORD a = GetFileAttributesW(p.c_str()); return extOf(p) == L"zip" && a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY); });
+            if (zips) m.push_back({IC_ZIP, tr(L"Extraire ici"), L"", [=] { extractHere(*W, paths); }});
+            m.push_back({IC_ZIP, tr(L"Compresser en .zip"), L"", [=] { compressZip(*W, paths); }});
+        }
         sep();
         m.push_back({IC_RENAME, one ? tr(L"Renommer") : tr(L"Renommer par lot..."), L"F2", [=] { startRename(*W, *T); }});
         m.push_back({IC_DELETE, tr(L"Supprimer"), L"Suppr", [=] { runOp(*W, Op::Recycle, paths); }, false, true, true});
@@ -604,6 +634,7 @@ const vector<Cmd> commands = {
     {IC_PANE, tr(L"Afficher ou masquer la barre latérale"), L"Ctrl+Maj+B", 'B', M_CTRL | M_SHIFT, [](Win& w) { w.sidebar = !w.sidebar; }},
     {IC_INFO, tr(L"Afficher ou masquer l'inspecteur"), L"Espace", VK_SPACE, 0, [](Win& w) { w.inspector = !w.inspector; }},
     {IC_LIST, tr(L"Vue détails"), L"Ctrl+1", '1', M_CTRL, [](Win& w) { setZoom(w.tab(), 0); }},
+    {IC_SORT, tr(L"Voir ce qui prend de la place"), L"", 0, 0, [](Win& w) { spaceView(w.tab()); }},
     {IC_GRID, tr(L"Vue icônes"), L"Ctrl+2", '2', M_CTRL, [](Win& w) { setZoom(w.tab(), w.tab().view == View::Grid ? zoomOf(w.tab()) : 30 + (w.tab().icon - 48) / 208 * 70); }},
     {IC_ROWS, tr(L"Vue liste"), L"Ctrl+3", '3', M_CTRL, [](Win& w) { setZoom(w.tab(), 10); }},
     {IC_COLUMNS, tr(L"Vue colonnes"), L"Ctrl+4", '4', M_CTRL, [](Win& w) { setZoom(w.tab(), 20); }},
@@ -619,6 +650,7 @@ const vector<Cmd> commands = {
     {IC_HOME, tr(L"Accueil"), L"Alt+Origine", VK_HOME, M_ALT, [](Win& w) { navigate(w.tab(), L""); }},
     {IC_RENAME, tr(L"Modifier l'adresse"), L"Ctrl+L", 'L', M_CTRL, [](Win& w) { Tab& t = w.tab(); t.editPath = true; t.pathEdit.set(toUrl(t.path), true); w.ui.focus = uid(&t, 4); }},
     {IC_GLOBE, tr(L"Ajouter un serveur (SFTP, FTP)"), L"", 0, 0, [](Win& w) { editServer(w, -1); }},
+    {IC_NET, tr(L"Connecter un lecteur réseau..."), L"", 0, 0, [](Win& w) { connectDrive(w); }},
     {IC_REFRESH, tr(L"Actualiser"), L"F5", VK_F5, 0, [](Win& w) { refresh(w.tab()); if (w.tab().viaIndex()) runSearch(w.tab(), false); }},
     {IC_NEWFOLDER, tr(L"Nouveau dossier"), L"Ctrl+Maj+N", 'N', M_CTRL | M_SHIFT, [](Win& w) { create(w, w.tab(), true); }},
     {IC_STAR, tr(L"Ajouter ou retirer le signet du dossier"), L"Ctrl+B", 'B', M_CTRL, [](Win& w) { toggleBookmark(w.tab().path); }},

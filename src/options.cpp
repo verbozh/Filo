@@ -57,6 +57,7 @@ static const vector<Opt> OPTS = {
     C("inspecteur", L"Place de l'inspecteur", L"Automatique : en bas quand la fenêtre est étroite.", &Settings::inspector, {L"Automatique", L"À droite", L"En bas"}),
     C("demarrage", L"Au démarrage", L"Ce que Filo affiche à l'ouverture.", &Settings::startup, {L"Dernière session", L"Accueil", L"Le dossier actuel", L"La disposition actuelle"}),
     C("nouvel-onglet", L"Nouvel onglet", L"Ce qu'affiche un nouvel onglet.", &Settings::newTab, {L"Accueil", L"Dossier actuel"}),
+    T("nouvelles-versions", L"Signaler les nouvelles versions", L"Consulte GitHub une fois par jour au plus.", &Settings::updates),
     {.k = OptK::Network, .key = "", .name = L"Indexer les lecteurs réseau", .desc = L"La recherche porte aussi sur les partages qui ont une lettre."},
     {.k = OptK::Turbo, .key = "", .name = L"Indexation turbo", .desc = L"Relit tout de suite la table NTFS. Windows demandera une autorisation administrateur."},
 };

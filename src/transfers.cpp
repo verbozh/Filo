@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <winnetwk.h>
 
 static wstring longPath(const wstring& p) { return p.size() < 240 || p.rfind(L"\\\\", 0) == 0 ? p : L"\\\\?\\" + p; }
 static wstring plural(u64 n, const wchar_t* one, const wchar_t* many) { return fmtCount(n) + L" " + tr((english() ? n != 1 : n > 1) ? many : one); }
@@ -15,6 +16,7 @@ static u64 ftOf(const FILETIME& f) { return (u64)f.dwHighDateTime << 32 | f.dwLo
 namespace {
 struct Job {
     Op op = Op::Copy; vector<wstring> src; wstring dst, exact, title; std::function<void(bool)> after;  // exact : un seul fichier, vers ce chemin local
+    wstring zipTo; vector<wstring> made; bool renameAfter = false, fresh = false;  // fresh : arriver sous un nom libre, sans fusionner  // zipTo : archive à créer ; made : noms arrivés dans dst, à sélectionner
     std::atomic<bool> cancel{false}; std::atomic<u64> done{0}, total{0}; std::atomic<int> n{0}, files{0}; std::atomic<bool> over{false};
     std::mutex m; wstring now; vector<wstring> errs; vector<Conn*> live;
     double born = nowMs(), cancelAt = 0, lastAt = 0, speed = 0; u64 lastDone = 0;  // thread d'interface
@@ -90,17 +92,20 @@ struct Runner {
     // --- copie d'un fichier
     void download(const wstring& from, const wstring& to, u32 mtime) {
         const wstring tmp = to + L".filopart"; const u64 base = j.done; struct Rm { wstring p; ~Rm() { if (!p.empty()) DeleteFileW(p.c_str()); } } rm{longPath(tmp)};
-        retry([&] {
-            j.done = base; Handle h(CreateFileW(longPath(tmp).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); if (!h) throw RemoteError{lastErrorText(GetLastError())}; DWORD bad = 0;
-            conn(from).get(serverPath(from), [&](const char* p, size_t n) { DWORD k; if (j.cancel) return false; if (!WriteFile(h.h, p, (DWORD)n, &k, nullptr)) { bad = GetLastError(); return false; } j.done += n; return true; }); check(); if (bad) throw RemoteError{lastErrorText(bad)};
+        bool again = false; retry([&] {  // après une coupure, on repart de ce qui est déjà arrivé si le fichier n'a pas changé entre-temps
+            j.done = base; Handle h(CreateFileW(longPath(tmp).c_str(), GENERIC_WRITE, 0, nullptr, again ? OPEN_ALWAYS : CREATE_ALWAYS, 0, nullptr)); if (!h) throw RemoteError{lastErrorText(GetLastError())}; DWORD bad = 0;
+            LARGE_INTEGER have{}; u64 at = 0; if (again && GetFileSizeEx(h.h, &have) && have.QuadPart > 0) { j.done = base + (u64)have.QuadPart; RItem i; if (conn(from).stat(serverPath(from), i) && i.mtime == mtime && i.size >= (u64)have.QuadPart) at = (u64)have.QuadPart; }
+            again = true; LARGE_INTEGER o; o.QuadPart = (LONGLONG)at; SetFilePointerEx(h.h, o, nullptr, FILE_BEGIN); SetEndOfFile(h.h); j.done = base + at;
+            conn(from).get(serverPath(from), [&](const char* p, size_t n) { DWORD k; if (j.cancel) return false; if (!WriteFile(h.h, p, (DWORD)n, &k, nullptr)) { bad = GetLastError(); return false; } j.done += n; return true; }, at); check(); if (bad) throw RemoteError{lastErrorText(bad)};
             if (mtime) { u64 v = unixToFt(mtime); FILETIME f{(DWORD)v, (DWORD)(v >> 32)}; SetFileTime(h.h, nullptr, nullptr, &f); }
         });
         if (!MoveFileExW(longPath(tmp).c_str(), longPath(to).c_str(), MOVEFILE_REPLACE_EXISTING)) throw RemoteError{lastErrorText(GetLastError())}; rm.p.clear();
     }
     void upload(const wstring& from, const wstring& to, u32 mtime, const RItem* old) {
-        const u64 base = j.done; retry([&] {
-            j.done = base; Handle h(CreateFileW(longPath(from).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr)); if (!h) throw RemoteError{lastErrorText(GetLastError())};
-            Conn& c = conn(to); c.put(serverPath(to), [&](char* p, size_t n) -> size_t { check(); DWORD k = 0; if (!ReadFile(h.h, p, (DWORD)n, &k, nullptr)) throw RemoteError{lastErrorText(GetLastError())}; j.done += k; return k; }, old);
+        const u64 base = j.done; bool sent = false; retry([&] {
+            bool first = true; Handle h(CreateFileW(longPath(from).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr)); if (!h) throw RemoteError{lastErrorText(GetLastError())};
+            Conn::Resume resume = [&](u64 n) { LARGE_INTEGER sz, o; o.QuadPart = (LONGLONG)n; if (!GetFileSizeEx(h.h, &sz) || n > (u64)sz.QuadPart || !SetFilePointerEx(h.h, o, nullptr, FILE_BEGIN)) return false; j.done = base + n; first = false; return true; };
+            Conn& c = conn(to); c.put(serverPath(to), [&](char* p, size_t n) -> size_t { check(); if (first) first = false, j.done = base; DWORD k = 0; if (!ReadFile(h.h, p, (DWORD)n, &k, nullptr)) throw RemoteError{lastErrorText(GetLastError())}; j.done += k; if (k) sent = true; return k; }, old, sent ? resume : Conn::Resume{});  // déjà commencé : le serveur garde la partie reçue
             if (mtime) try { c.touch(serverPath(to), mtime); } catch (RemoteError& e) { if (e.lost) throw; }
         });
         RItem i; i.size = j.done - base; i.mtime = mtime; if (old) i.mode = old->mode, i.uid = old->uid, i.gid = old->gid, i.link = old->link; content(parentOf(to))[leafOf(to)] = i;
@@ -121,7 +126,26 @@ struct Runner {
     size_t above = 0;  // longueur du chemin au-dessus de l'élément choisi, inutile dans les messages
     void eraseTop(const wstring& p) { above = serverPath(p).rfind('/') + 1; retry([&] { Conn& c = conn(p); c.strict = true; RItem i; if (c.stat(serverPath(p), i, false)) erase(c, serverPath(p), i); c.strict = false; }); }
 
+    // --- création d'une archive .zip à partir de fichiers de ce PC
+    void makeZip() {
+        for (auto& s : j.src) { check(); RItem i; if (!existing(s, i)) { j.error(leafOf(s), L"introuvable"); continue; } wstring n = leafOf(s); add({s, n, i.dir, i.size, i.mtime}); if (i.dir) walkLocal(s, n, 0); }
+        const wstring tmp = j.zipTo + L".filopart"; struct Rm { wstring p; ~Rm() { if (!p.empty()) DeleteFileW(p.c_str()); } } rm{longPath(tmp)};
+        {
+            Handle h(CreateFileW(longPath(tmp).c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); if (!h) throw RemoteError{lastErrorText(GetLastError())}; ZipWriter z(h.h);
+            for (auto& e : plan) {
+                check(); { std::lock_guard g(j.m); j.now = leafOf(e.src); } string name = toUtf8(e.rel); for (auto& c : name) if (c == '\\') c = '/';
+                if (e.dir) { z.dir(name + "/", e.mtime); continue; }
+                const u64 base = j.done; Handle f(CreateFileW(longPath(e.src).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr));
+                try { if (!f) throw RemoteError{lastErrorText(GetLastError())}; z.file(name, e.mtime, f.h, j.cancel, [&](u64 k) { j.done += k; }); } catch (RemoteError& x) { if (x.canceled) throw; j.error(e.rel, x.text); }
+                j.done = base + e.size; j.n++;
+            }
+            z.finish();
+        }
+        if (!MoveFileExW(longPath(tmp).c_str(), longPath(j.zipTo).c_str(), 0)) throw RemoteError{lastErrorText(GetLastError())}; rm.p.clear();
+    }
+
     void run() {
+        if (!j.zipTo.empty()) { makeZip(); return; }
         if (!j.exact.empty()) { const wstring& s = j.src[0]; RItem i; { std::lock_guard g(j.m); j.now = prettyName(leafOf(s)); } retry([&] { if (!conn(s).stat(serverPath(s), i)) throw RemoteError{L"introuvable"}; }); j.total = i.size; j.files = 1; download(s, j.exact, i.mtime); j.n = 1; return; }
         if (j.op == Op::Erase) { for (auto& s : j.src) { check(); eraseTop(s); } return; }
         if (isRemote(j.dst)) retry([&] { j.dst = resolveHome(conn(j.dst), j.dst); }); const bool toLocal = !isRemote(j.dst), move = j.op == Op::Move; vector<char> keep(j.src.size(), 0), whole(j.src.size(), 0); std::unordered_set<wstring> topNames;
@@ -135,10 +159,13 @@ struct Runner {
             return;
         }
         for (int t = 0; t < (int)j.src.size(); t++) {  // inventaire : donne le total, donc la progression
-            const wstring& s = j.src[t]; if (!toLocal || isRemote(s)) { if (j.dst == s || j.dst.rfind(s + L"\\", 0) == 0) { j.error(prettyName(leafOf(s)), L"ne peut pas être copié dans lui-même"); keep[t] = 1; continue; } } { std::lock_guard g(j.m); j.now = prettyName(leafOf(s)); }
+            wstring s = j.src[t];
+            if (j.fresh && isZip(s) && s == remoteRoot(s)) { vector<RItem> v; retry([&] { v = conn(s).list("/"); }); if (v.size() == 1 && v[0].dir) s = joinPath(s, nameFromServer(v[0].name)); }  // un seul dossier dans l'archive : il sort tel quel
+            if (!toLocal || isRemote(s)) { if (j.dst == s || j.dst.rfind(s + L"\\", 0) == 0) { j.error(prettyName(leafOf(s)), L"ne peut pas être copié dans lui-même"); keep[t] = 1; continue; } } { std::lock_guard g(j.m); j.now = prettyName(leafOf(s)); }
             try {
                 RItem i; if (isRemote(s)) retry([&] { if (!conn(s).stat(serverPath(s), i)) throw RemoteError{L"introuvable"}; }); else if (!existing(s, i)) throw RemoteError{L"introuvable"};
-                wstring n = leafOf(s.size() == 3 ? s.substr(0, 1) : s); if (toLocal) n = localName(L"", n); if (parentOf(s) == j.dst) n = leafOf(freeName(joinPath(j.dst, n)));  // copie sur place
+                wstring n = isZip(s) && s == remoteRoot(s) ? withoutExt(leafOf(zipFile(s))) : leafOf(s.size() == 3 ? s.substr(0, 1) : s);  // une archive entière arrive dans un dossier à son nom
+                if (toLocal) n = localName(L"", n); if (parentOf(s) == j.dst || j.fresh) { wstring q = joinPath(j.dst, n); RItem x; if (existing(q, x)) q = freeName(q); n = leafOf(q); } j.made.push_back(n);  // copie sur place
                 size_t before = j.errors(); add({s, n, i.dir, i.size, i.mtime, t}); if (i.dir) { if (isRemote(s)) walkRemote(s, n, t, toLocal); else walkLocal(s, n, t); } if (j.errors() > before) keep[t] = 1;
             } catch (RemoteError& e) { if (e.lost || e.canceled) throw; j.error(prettyName(leafOf(s)), e.text); keep[t] = 1; }
         }
@@ -158,8 +185,8 @@ struct Runner {
 };
 
 void finish(std::shared_ptr<Job> j, bool ok) {  // thread d'interface
-    std::unordered_set<wstring> dirs; if (j->op != Op::Copy) for (auto& s : j->src) dirs.insert(parentOf(s)); vector<wstring> names; if (j->op != Op::Erase && j->exact.empty()) for (auto& s : j->src) names.push_back(leafOf(s));
-    for (auto& d : dirs) if (isRemote(d)) showIn(d, {}); if (j->exact.empty() && !j->dst.empty()) showIn(j->dst, names);
+    std::unordered_set<wstring> dirs; if (j->op != Op::Copy) for (auto& s : j->src) dirs.insert(parentOf(s)); vector<wstring> names = j->made; if (names.empty() && j->op != Op::Erase && j->exact.empty()) for (auto& s : j->src) names.push_back(leafOf(s));
+    for (auto& d : dirs) if (isRemote(d)) showIn(d, {}); if (j->exact.empty() && !j->dst.empty()) showIn(j->dst, names, j->renameAfter && ok && !j->errors());
     const size_t errs = j->errors(); if (!errs) std::erase(jobs, j); Win* w = frontWin(); if (w && ok && !errs && j->exact.empty() && nowMs() - j->born > 1500) toast(*w, trf(L"{} : terminé", {j->title})); if (j->after) j->after(ok && !errs); invalidateAll();
 }
 void start(std::shared_ptr<Job> j) {
@@ -188,6 +215,41 @@ void runOp(Win& w, Op op, vector<wstring> src, const wstring& dst) {
         a->done = [by](int b, const wstring&, bool) { if (!b) for (auto& [root, v] : by) if (!root.empty()) { auto j = std::make_shared<Job>(); j->op = Op::Erase; j->src = v; j->title = trf(L"Suppression sur {}", {siteName(root)}); start(j); } }; ask(a); return;
     }
     for (auto& [root, v] : by) { auto j = std::make_shared<Job>(); j->op = op; j->src = v; j->dst = dst; j->title = isZip(root) ? trf(L"Extraction de {}", {siteName(root)}) : !isRemote(dst) ? trf(L"Téléchargement depuis {}", {siteName(root)}) : root == remoteRoot(dst) ? trf(op == Op::Move ? L"Déplacement sur {}" : L"Copie sur {}", {siteName(root)}) : trf(L"Envoi vers {}", {siteName(dst)}); start(j); }
+}
+// ================================================================ lecteurs réseau, par les fenêtres de Windows
+void connectDrive(Win& w) { if (WNetConnectionDialog(w.h, RESOURCETYPE_DISK) == NO_ERROR) { refreshDrives(); std::thread([] { app.engine.rescanDrives(); }).detach(); } }
+static void disconnectDrive(const wstring& path, const wstring& label) {
+    auto a = makeAsk(trf(L"Déconnecter {} ?", {q(label)}), tr(L"Le lecteur disparaît aussi de l'Explorateur. Les fichiers restent sur le serveur, et « Connecter un lecteur réseau » le remet."), {tr(L"Déconnecter"), tr(L"Annuler")});
+    a->done = [path](int b, const wstring&, bool) { if (b) return; wstring dev = path.substr(0, 2); std::thread([dev] {
+        DWORD e = WNetCancelConnection2W(dev.c_str(), CONNECT_UPDATE_PROFILE, FALSE);  // sans forcer : refusé si des fichiers sont ouverts
+        onUi([e] { if (!e) { refreshDrives(); std::thread([] { app.engine.rescanDrives(); }).detach(); } else if (Win* w = frontWin()) toast(*w, e == ERROR_OPEN_FILES || e == ERROR_DEVICE_IN_USE ? wstring(tr(L"Des fichiers de ce lecteur sont ouverts : fermez-les, puis réessayez")) : trf(L"Déconnexion impossible : {}", {lastErrorText(e)}), true); });
+    }).detach(); };
+    ask(a);
+}
+void driveMenu(Win& w, const wstring& path, float x, float y) {
+    const Drive* d = nullptr; for (auto& k : app.drives) if (same(k.path, path)) d = &k; const bool net = d && d->type == DRIVE_REMOTE; const wstring label = d ? d->label : path;
+    Win* W = &w; vector<MenuItem> m; POINT sp{(LONG)(x * w.scale), (LONG)(y * w.scale)}; ClientToScreen(w.h, &sp);
+    m.push_back({L"", tr(L"Ouvrir"), L"", [=] { navigate(W->tab(), path); }});
+    m.push_back({IC_ADD, tr(L"Ouvrir dans un nouvel onglet"), L"Clic milieu", [=] { openTab(*W, *W->focus, path); }});
+    m.push_back({IC_SORT, tr(L"Voir ce qui prend de la place"), L"", [=] { Tab& t = W->tab(); navigate(t, path); spaceView(t); }});
+    m.push_back({.sep = true});
+    if (net) m.push_back({IC_CLOSE, tr(L"Déconnecter le lecteur..."), L"", [=] { disconnectDrive(path, label); }});
+    m.push_back({IC_NET, tr(L"Connecter un lecteur réseau..."), L"", [=] { connectDrive(*W); }});
+    m.push_back({.sep = true});
+    m.push_back({IC_PROPS, tr(L"Propriétés"), L"", [=] { showProperties(W->h, path); }});
+    m.push_back({IC_MORE, tr(L"Menu Windows complet..."), L"", [=] { nativeMenu(W->h, sp, {path}, L""); }});
+    openMenu(w, std::move(m), x, y);
+}
+// ================================================================ archives .zip
+void compressZip(Win&, const vector<wstring>& src) {
+    if (src.empty()) return; const wstring dir = parentOf(src[0]); if (dir.empty() || isRemote(dir)) return;
+    const DWORD a = GetFileAttributesW(longPath(src[0]).c_str()); wstring base = src.size() > 1 ? leafOf(dir) : a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) ? leafOf(src[0]) : withoutExt(leafOf(src[0]));
+    if (base.empty() || base.find_first_of(L":\\") != wstring::npos) base = L"Archive";
+    wstring to = joinPath(dir, base + L".zip"); for (int i = 2; GetFileAttributesW(longPath(to).c_str()) != INVALID_FILE_ATTRIBUTES; i++) to = joinPath(dir, base + L" (" + std::to_wstring(i) + L").zip");
+    auto j = std::make_shared<Job>(); j->src = src; j->dst = dir; j->zipTo = to; j->made = {leafOf(to)}; j->renameAfter = true; j->title = trf(L"Création de {}", {leafOf(to)}); start(j);
+}
+void extractHere(Win&, const vector<wstring>& zips) {
+    for (auto& z : zips) { auto j = std::make_shared<Job>(); j->src = {zipPath(z)}; j->dst = parentOf(z); j->fresh = true; j->title = trf(L"Extraction de {}", {leafOf(z)}); start(j); }
 }
 // Petites opérations : un thread, une connexion de la réserve, et un message si cela échoue.
 static void quick(const wstring& what, std::function<void()> f) {

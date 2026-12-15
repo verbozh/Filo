@@ -69,6 +69,8 @@ Une connexion (`Conn`) ne sert qu'à un thread à la fois. On l'emprunte avec `w
 
 Un transfert fait d'abord l'inventaire, puis copie. Côté PC et en SFTP, le fichier est écrit sous `.filopart` puis renommé. Un déplacement n'efface un élément d'origine que si tout son contenu est arrivé.
 
+Après une coupure, `retry` rouvre une connexion et le fichier en cours reprend où il s'était arrêté. Au téléchargement, le `.filopart` local est complété si le fichier distant a gardé sa date et n'a pas raccourci (`Conn::get` avec un octet de départ, `REST` en FTP). À l'envoi, `Conn::put` reçoit `resume` : SFTP écrit à la suite du `.filopart` du serveur, FTP utilise `APPE`. Sans ces commandes, le fichier repart de zéro.
+
 Pièges déjà rencontrés :
 
 - ssh lit `SSH_ASKPASS` en ANSI puis le prend pour de l'UTF-8 : sans conversion, rien ne marche si `Filo.exe` est dans un dossier accentué.
@@ -82,6 +84,8 @@ Pièges déjà rencontrés :
 Une archive passe par le même chemin qu'un serveur : `zip:\\` suivi du chemin de l'archive, dont les `\` sont remplacés par U+F05C (`zipPath`, `zipFile`). `ZipConn` lit le répertoire central une fois, le garde en mémoire tant que la taille et la date de l'archive ne changent pas, et décompresse à la volée. Aucun fichier n'est tenu ouvert entre deux opérations.
 
 Les noms contenant `..` ou un chemin absolu sont ramenés à l'intérieur de l'archive. Pour vérifier une archive sans interface : `filo-bench.exe zip archive.zip [dossier]`.
+
+`ZipWriter` écrit une archive avec son propre Deflate : chaînes de hachage, recherche paresseuse, puis pour chaque bloc le plus petit de Huffman dynamique, Huffman fixe ou stocké. Un fichier est découpé en morceaux de 1 Mo compressés en parallèle, chacun amorcé avec les 32 Ko qui le précèdent. Les noms sont en UTF-8, zip64 prend le relais au-delà de 4 Go. L'archive est écrite sous `.filopart` puis renommée. `filo-bench.exe zipw dossier archive.zip` mesure la vitesse.
 
 ## Langue
 

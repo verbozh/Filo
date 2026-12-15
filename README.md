@@ -8,7 +8,7 @@ Explorateur de fichiers pour Windows 10/11, écrit en C++ et Direct2D. Interface
 - index de tous les disques, y compris les lecteurs réseau, mis à jour en direct
 - liste de tous les fichiers d'un dossier et de ses sous-dossiers, filtrable au clavier et par type
 - serveurs SFTP, FTPS et FTP dans les mêmes panneaux que les dossiers locaux
-- archives `.zip` ouvertes comme des dossiers, en lecture seule
+- archives `.zip` ouvertes comme des dossiers, créées et extraites sans autre logiciel
 - un seul `.exe`, pas d'installation, pas de droits administrateur
 
 ## Télécharger
@@ -46,22 +46,30 @@ Les mots-clés anglais marchent aussi : `size:>10mb`, `date:yesterday`, `week`, 
 
 `Ctrl+Maj+E` affiche tous les fichiers des sous-dossiers dans une seule liste. `Ctrl+K` filtre par type. `Échap` annule, une étape à la fois.
 
+« Voir ce qui prend de la place » (clic droit sur un disque, ou `Ctrl+Maj+P`) trie le dossier par taille décroissante, dossiers compris. Une barre montre la taille de chaque ligne par rapport à la plus grande.
+
 ## Serveurs
 
 « Ajouter un serveur » dans la barre latérale, ou une adresse tapée dans `Ctrl+L` ou `Ctrl+P` : `sftp://moi@exemple.fr/var/www`.
 
 - Copier, déplacer, renommer, supprimer et changer les droits se font comme en local. Glisser d'un panneau à l'autre envoie ou télécharge.
 - Ouvrir un fichier en télécharge une copie. Chaque enregistrement la renvoie, avec une question si le fichier a changé sur le serveur entre-temps.
-- Si la connexion tombe, le fichier en cours est renvoyé depuis le début, trois fois au plus.
+- Si la connexion tombe, Filo se reconnecte, trois fois au plus, et reprend le fichier en cours là où il s'était arrêté. Un serveur FTP sans `REST` ni `APPE` le reprend depuis le début.
 - Supprimer sur un serveur est définitif, après confirmation.
 - SFTP utilise le client OpenSSH de Windows : vos clés, `~/.ssh/config` et `known_hosts` servent tels quels. Les clés `.ppk` de PuTTY doivent d'abord être converties au format OpenSSH.
 - Les serveurs enregistrés dans WinSCP peuvent être importés, sans leurs mots de passe.
 
 ## Archives .zip
 
-Un `.zip` s'ouvre comme un dossier. Copier ou glisser son contenu ailleurs l'extrait, avec les dates d'origine. L'archive elle-même n'est jamais modifiée.
+Un `.zip` s'ouvre comme un dossier. Copier ou glisser son contenu ailleurs l'extrait, avec les dates d'origine. Une archive ouverte n'est jamais modifiée.
+
+« Extraire ici » crée à côté de l'archive un dossier qui porte son nom. « Compresser en .zip » met les éléments sélectionnés dans une nouvelle archive .zip standard.
 
 Pris en charge : Deflate, Deflate64, fichiers non compressés, zip64, archives auto-extractibles. Pas de fichiers protégés par mot de passe ni d'archives en plusieurs morceaux.
+
+## Lecteurs réseau
+
+« Connecter un lecteur réseau », dans la barre latérale ou au clic droit sur un disque, ouvre la fenêtre de Windows. Un lecteur réseau se déconnecte par son clic droit. Un partage sans lettre s'ouvre en tapant `\\serveur\partage` dans `Ctrl+L`, et se garde en signet avec `Ctrl+B`.
 
 ## Performances
 
@@ -117,14 +125,14 @@ Un partage réseau de 156 000 éléments est indexé en 10 s.
 - `%APPDATA%\Filo` : session, signets, options et adresses des serveurs. `options.txt` se modifie à la main quand Filo est fermé.
 - Mots de passe : jamais dans un fichier. Ils sont gardés par le Gestionnaire d'identification de Windows si vous le demandez, sinon oubliés à la fermeture.
 
-Filo ne se connecte qu'aux serveurs que vous ouvrez.
+Filo ne se connecte qu'aux serveurs que vous ouvrez, et à GitHub une fois par jour au plus pour savoir si une nouvelle version existe. L'option « Signaler les nouvelles versions » l'arrête.
 
 ## Limites
 
 - Les dossiers que vous n'avez pas le droit de lire ne sont pas indexés, et leur taille n'est pas comptée.
 - Les disques locaux non NTFS sont scannés au lancement, sans suivi en direct.
 - Les chemins `\\serveur\partage` sans lettre de lecteur ne sont pas indexés.
-- Serveurs : pas de recherche dans les sous-dossiers, pas de synchronisation de dossiers, pas de reprise au milieu d'un fichier.
+- Serveurs : pas de recherche dans les sous-dossiers, pas de synchronisation de dossiers.
 
 Fonctionnement interne : [docs/architecture.md](docs/architecture.md)
 

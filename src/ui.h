@@ -116,6 +116,7 @@ inline u64 uid(const void* p, int a = 0, int b = 0) { u64 v[3] = {(u64)p, (u64)(
 #define IC_ROWS L"\uE8C4"
 #define IC_FILTER L"\uE71C"
 #define IC_FLAT L"\uF168"
+#define IC_ZIP L"\uF012"
 #define IC_SHIFTL L"\uE892"
 #define IC_SHIFTR L"\uE893"
 #define IC_CHECK L""

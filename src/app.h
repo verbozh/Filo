@@ -11,7 +11,7 @@ struct Scheme { wstring name; u32 panel, text; };
 struct Settings {
     wstring font = L"Segoe UI", mono = L"Cascadia Mono", startPath; int zoom = 100, monoSize = 12, row = 28;
     bool anim = true, round = true, system = false; int scheme = 3, light = 0, dark = 3, accent = 0x2E8BC9;
-    bool zebra = false; int inactive = 75; bool showExt = true, shortPaths = true, showHidden = false, showSystem = false, recentFirst = false, nearDates = true;
+    bool zebra = false; int inactive = 75; bool showExt = true, shortPaths = true, showHidden = false, showSystem = false, recentFirst = false, nearDates = true, updates = true;
     int folderSize = 0;             // 0 toujours, 1 disques locaux, 2 jamais
     bool onPress = false, oneClick = false, reverse = false;
     int charKey = 0;                // 0 aller au nom, 1 filtrer, 2 rien
@@ -93,6 +93,7 @@ struct App {
     vector<wstring> bookmarks, recents, recentFiles, cut;
     vector<Drive> drives; vector<Place> places; int secClosed = 0, palClosed = 0;
     int nextTab = 1; u64 indexTotal = 0; std::atomic<bool> indexPing{false};
+    wstring newVersion;  // version plus récente publiée sur GitHub, vide sinon
     // glisser d'onglet
     struct { Panel* from = nullptr; int idx = 0; bool on = false; Panel* over = nullptr; int zone = 0, at = 0; Win* win = nullptr; } drag;
     // fichiers et dossiers glissés depuis Filo : dessinés par nous dans la fenêtre, confiés à Windows (ole) dès qu'on en sort
@@ -114,6 +115,9 @@ void goBack(Tab& t); void goFwd(Tab& t); void goUp(Tab& t);
 void refresh(Tab& t);
 void poll(Win& w, Tab& t);                  // récupère listes, résultats et tailles prêts
 void rebuild(Tab& t);                       // filtre + trie la liste affichée
+void watchUpdates();                        // regarde sur GitHub, au plus une fois par jour, s'il existe une version plus récente
+void openNewVersion();                      // ouvre la page de la nouvelle version et n'en reparle plus
+void spaceView(Tab& t);                     // vue détails triée par taille décroissante
 void runSearch(Tab& t, bool typed);
 void setFlat(Win& w, Tab& t, bool on);      // affichage à plat des sous-dossiers
 void kindsChanged(Tab& t);                  // après une modification de t.kinds
@@ -176,6 +180,10 @@ void loadSites(); void saveSites(); void closeOldConns(); bool serversTick();  /
  void forgetWindow(Win* w); bool serversBusy(wstring& why); void serversExit();
 void editServer(Win& w, int index);          // -1 : nouveau serveur ; -2 : celui de l'onglet courant
 void serverMenu(Win& w, int index, float x, float y);
+void driveMenu(Win& w, const wstring& path, float x, float y);
+void connectDrive(Win& w);
+void compressZip(Win& w, const vector<wstring>& src);   // une archive à côté du premier élément
+void extractHere(Win& w, const vector<wstring>& zips);  // chaque archive dans un dossier à son nom                       // la fenêtre « Connecter un lecteur réseau » de Windows
 void setPassword(const wstring& path, const wstring& password);  // pour cette session
 void pumpAsks(Win& w);                       // ouvre la question suivante si rien d'autre n'est affiché
 void drawAsk(Win& w, float W, float H); void drawServer(Win& w, float W, float H);

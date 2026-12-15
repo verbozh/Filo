@@ -149,7 +149,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, LPWSTR, int) {
     loadSettings(); applySettings(); imagesInit(); app.places = knownPlaces(); iconPlaces(app.places); refreshDrives();
     loadSites(); app.restoring = true; bool restored = loadSession() || (cfg.startup == 3 && loadLayout()); app.restoring = false;
     if (!restored) { wstring p = cfg.startup == 2 ? cfg.startPath : L""; createWindow(&p); }
-    std::thread([] { app.engine.start(); }).detach();  // après la session : elle dit s'il faut indexer le réseau
+    std::thread([] { app.engine.start(); }).detach(); watchUpdates();  // après la session : elle dit s'il faut indexer le réseau
     if (!arg.empty()) { Win* w = app.wins.back().get(); openTab(*w, *w->focus, arg); }
     MSG m; while (GetMessageW(&m, nullptr, 0, 0) > 0) { TranslateMessage(&m); DispatchMessageW(&m); }
     app.engine.onChange = nullptr; serversExit(); app.engine.saveAll();

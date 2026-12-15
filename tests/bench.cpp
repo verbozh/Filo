@@ -5,6 +5,7 @@
 //   filo-bench live C         cache + rattrapage du journal + suivi en direct
 //   filo-bench net N [6]      scan d'un lecteur réseau (lecture seule), avec 6 threads
 //   filo-bench zip a.zip [dossier]  lit toute l'archive (contrôle CRC), l'extrait si un dossier est donné
+//   filo-bench zipw dossier a.zip   compresse un dossier, pour mesurer
 //   filo-bench notify Q       suivi par notifications sur Q:, un disque local d'essai (subst) traité comme un partage
 #include "../src/index.h"
 #include "../src/remote.h"
@@ -38,6 +39,39 @@ static void remote() {
     for (string l : {string("total 12"), string(""), string("drwxr-xr-x 2 a b 1 Jan 1 2020 .."), string("-rw-r--r-- 1 a b 1 Jan 1 2020 ../x")}) CHECK(!parseListLine(l, i, 2026, 1));
     CHECK(parseMlsdLine("type=file;size=7;modify=20240131103300;UNIX.mode=0640; a; b.txt", i) && i.name == "a; b.txt" && i.size == 7 && i.mode == 0640 && i.mtime && parseMlsdLine("Type=dir; d", i) && i.dir && !parseMlsdLine("type=cdir; .", i) && !parseMlsdLine("type=file; a/b", i));
     CHECK(joinServer("/", "a") == "/a" && joinServer("/a", "b") == "/a/b" && parentServer("/a/b") == "/a" && parentServer("/a") == "/");
+}
+static int zipWriteMain(const wstring& dir, const wstring& file) {
+    namespace fs = std::filesystem; Handle h(CreateFileW(file.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); if (!h) { printf("sortie impossible\n"); return 1; }
+    ZipWriter z(h.h); std::atomic<bool> stop{false}; u64 bytes = 0, files = 0; double t0 = nowMs();
+    for (auto& e : fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied)) {
+        string n = toUtf8(fs::relative(e.path(), dir).wstring()); for (auto& c : n) if (c == '\\') c = '/';
+        if (e.is_directory()) { z.dir(n + "/", 0); continue; } if (!e.is_regular_file()) continue;
+        Handle s(CreateFileW(e.path().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr)); if (!s) continue;
+        try { z.file(n, 0, s.h, stop, [&](u64 k) { bytes += k; }); files++; } catch (RemoteError& x) { printf("  %s : %ls\n", n.c_str(), x.text.c_str()); }
+    }
+    z.finish(); double s = (nowMs() - t0) / 1000; LARGE_INTEGER sz; GetFileSizeEx(h.h, &sz);
+    printf("%llu fichiers, %.1f Mo -> %.1f Mo (%.0f %%) en %.2f s, %.0f Mo/s\n", files, bytes / 1048576.0, sz.QuadPart / 1048576.0, bytes ? 100.0 * sz.QuadPart / bytes : 0, s, bytes / 1048576.0 / std::max(s, 1e-3)); return 0;
+}
+// Écriture puis relecture d'une archive : morceaux parallèles, fin exacte sur un morceau, données incompressibles, fichier vide.
+static void zipRoundTrip() {
+    namespace fs = std::filesystem; fs::path d = fs::temp_directory_path() / L"filo-zip-test"; fs::remove_all(d); fs::create_directories(d);
+    u32 r = 7; auto rnd = [&] { r = r * 1664525 + 1013904223; return (char)(r >> 24); };
+    string text; while (text.size() < 3500000) text += "Ligne " + std::to_string(text.size() % 977) + " : le renard brun saute par-dessus le chien.\n";
+    string noise(2300000, 0); for (auto& c : noise) c = rnd();
+    string mixed; for (int i = 0; i < 400; i++) mixed += i % 3 ? noise.substr(i * 997, 3000) : text.substr(i * 131, 5000);
+    vector<std::pair<string, string>> files = {{"vide.txt", ""}, {"a.txt", "a"}, {"texte.txt", text}, {"bruit.bin", noise}, {"melange.bin", mixed}, {"zeros.bin", string(1 << 20, '\0')}, {toUtf8(L"sous/été.txt"), "accents"}};
+    const wstring zp = (d / L"t.zip").wstring(); u64 raw = 0;
+    try {
+        { Handle h(CreateFileW(zp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr)); ZipWriter z(h.h); std::atomic<bool> stop{false}; z.dir("sous/", 1700000000);
+          for (auto& [n, data] : files) { fs::path f = d / L"src.tmp"; { std::ofstream o(f, std::ios::binary); o << data; } Handle s(CreateFileW(f.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr)); z.file(n, 1700000000, s.h, stop, [&](u64 k) { raw += k; }); }
+          z.finish(); }
+        auto c = zipConn(zp); c->open();
+        for (auto& [n, data] : files) { string got; c->get("/" + n, [&](const char* p, size_t k) { got.append(p, k); return true; }); CHECK(got == data); }
+        RItem i; CHECK(c->stat("/texte.txt", i) && i.mtime == 1700000000 && i.size == text.size()); CHECK(c->list("/").size() == 7);
+        const u64 packed = fs::file_size(zp); CHECK(raw == text.size() + noise.size() + mixed.size() + (1 << 20) + 8); CHECK(packed < noise.size() + mixed.size());
+        printf("  zip : %.1f Mo -> %.1f Mo\n", raw / 1048576.0, packed / 1048576.0);
+    } catch (RemoteError& e) { printf("  zip : %ls\n", e.text.c_str()); CHECK(false); }
+    fs::remove_all(d);
 }
 static int zipMain(const wstring& file, const wstring& out) {
     auto c = zipConn(file); u64 files = 0, bytes = 0, bad = 0; double t0 = nowMs();
@@ -133,7 +167,8 @@ static void unit() {
     vector<string> names; for (u32 i = 0; i < 60000; i++) { wstring n; for (u32 k = 1 + rnd() % 40; k--;) n += L"abc"[rnd() % 3]; names.push_back(toUtf8(n)); add(rb[0], 100 + i, 5, n.c_str(), 1); }
     auto rv = std::make_shared<Volume>(); rv->build(rb); Engine e3; e3.vols.push_back(rv);
     for (auto* q : {L"a", L"ab", L"abc", L"aabbcc", L"abcabcabc", L"cccccccccccc"}) { size_t k = 0; for (auto& n : names) k += n.find(toUtf8(q)) != string::npos; CHECK(find(e3, q).size() == k); }
-    translations();
+    CHECK(newerVersion(L"v0.4.0", L"0.3.0") && newerVersion(L"0.3.1", L"0.3") && newerVersion(L"v0.10.0", L"0.9.9") && !newerVersion(L"v0.3.0", L"0.3.0") && !newerVersion(L"v0.3", L"0.3.0") && !newerVersion(L"v0.2.9", L"0.3.0") && !newerVersion(L"latest", L"0.3.0") && !newerVersion(L"v1.", L"0.3.0") && !newerVersion(L"", L"0.3.0"));
+    translations(); zipRoundTrip();
     printf("%d verifications, %d echecs\n", passed, failed);
 }
 static void queries(Engine& e) {
@@ -154,6 +189,8 @@ int wmain(int argc, wchar_t** argv) {
     wstring cmd = argc > 1 ? argv[1] : L"test"; wchar_t L = argc > 2 ? towupper(argv[2][0]) : 'C';
     if (cmd == L"--mft" && argc > 3) return mftHelperMain(L, argv[3]);
     if (cmd == L"zip" && argc > 2) return zipMain(argv[2], argc > 3 ? argv[3] : L"");
+    if (cmd == L"zipw" && argc > 3) return zipWriteMain(argv[2], argv[3]);
+    if (cmd == L"version") { double t = nowMs(); wstring v = latestRelease(); printf("GitHub : %s (%.0f ms), plus récente que " "%s : %s\n", v.empty() ? "injoignable" : toUtf8(v).c_str(), nowMs() - t, toUtf8(APP_VERSION).c_str(), newerVersion(v, APP_VERSION) ? "oui" : "non"); return v.empty(); }
     if (cmd == L"test") { unit(); return failed; }
     if (cmd == L"walk" || cmd == L"mft") {
         Engine e; auto v = std::make_shared<Volume>(); v->letter = L; vector<Batch> b; wstring err; double t0 = nowMs();
