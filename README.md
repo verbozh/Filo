@@ -9,6 +9,7 @@ Explorateur de fichiers pour Windows 10/11, écrit en C++ et Direct2D. Interface
 - liste de tous les fichiers d'un dossier et de ses sous-dossiers, filtrable au clavier et par type
 - serveurs SFTP, FTPS et FTP dans les mêmes panneaux que les dossiers locaux
 - archives `.zip` ouvertes comme des dossiers, créées et extraites sans autre logiciel
+- comparaison de deux dossiers, locaux ou sur un serveur, et copie des différences
 - un seul `.exe`, pas d'installation, pas de droits administrateur
 
 ## Télécharger
@@ -66,6 +67,14 @@ Un `.zip` s'ouvre comme un dossier. Copier ou glisser son contenu ailleurs l'ext
 « Extraire ici » crée à côté de l'archive un dossier qui porte son nom. « Compresser en .zip » met les éléments sélectionnés dans une nouvelle archive .zip standard.
 
 Pris en charge : Deflate, Deflate64, fichiers non compressés, zip64, archives auto-extractibles. Pas de fichiers protégés par mot de passe ni d'archives en plusieurs morceaux.
+
+## Comparer deux dossiers
+
+Ouvrir les deux dossiers côte à côte (`Ctrl+D`), puis « Comparer avec le panneau voisin » au clic droit sur le fond d'un dossier ou dans `Ctrl+Maj+P`. Filo parcourt les sous-dossiers et liste les fichiers présents d'un seul côté, et ceux dont la taille ou la date diffère.
+
+Chaque ligne porte une flèche : le plus récent remplace l'autre, un élément présent d'un seul côté est copié de l'autre. Un clic sur la flèche change le sens, ou ne copie rien pour cette ligne. Un fichier qui a la même date mais pas la même taille des deux côtés attend un choix. « Copier » lance les copies dans la liste des transferts. Rien n'est supprimé.
+
+Les fichiers cachés et système ne sont comparés que si les options les affichent. Sur un serveur FTP sans `MLSD`, dont les dates sont imprécises, les fichiers sont comparés par la taille.
 
 ## Lecteurs réseau
 

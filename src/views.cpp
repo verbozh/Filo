@@ -634,7 +634,7 @@ static void drawKindsBox(Win& w, float W, float H) {
 }
 static void drawMenuBox(Win& w, float W, float H) {
     wstring f = foldWide(w.menuFilter.s); vector<int> vis; for (int i = 0; i < (int)w.menu.size(); i++) { auto& m = w.menu[i]; if (f.empty() ? true : !m.sep && foldWide(m.label).find(f) != wstring::npos) vis.push_back(i); }
-    const bool filt = !w.menuFilter.s.empty(); float mw = 200, mh = filt ? 40 : 10; for (auto& m : w.menu) if (!m.sep) mw = std::max(mw, gfx.width(m.label, F_UI) + ui->keycaps({}, m.keys, false, A_RIGHT, false) + 70); for (int i : vis) mh += w.menu[i].sep ? 9 : 28; mh += 5;  // le champ de filtre n'apparaît qu'à la première lettre tapée
+    const bool filt = !w.menuFilter.s.empty(); float mw = 200, mh = filt ? 40.f : 10.f; for (auto& m : w.menu) if (!m.sep) mw = std::max(mw, gfx.width(m.label, F_UI) + ui->keycaps({}, m.keys, false, A_RIGHT, false) + 70); for (int i : vis) mh += w.menu[i].sep ? 9 : 28; mh += 5;  // le champ de filtre n'apparaît qu'à la première lettre tapée
     Rect b{std::clamp(w.menuX, 4.f, std::max(4.f, W - mw - 4)), w.menuY, mw, mh}; if (b.b() > H - 4) b.y = std::max(4.f, w.menuY - mh > 4 ? w.menuY - mh : H - mh - 4);
     auto& in = ui->in; if ((in.pressed[0] || in.pressed[1]) && !b.has(in.mx, in.my)) { closeOverlay(w); ui->active = 1; return; }
     ui->sheet(b, th.line);
@@ -665,6 +665,57 @@ static void drawBatch(Win& w, float W, float H) {
     if ((go || ev & E_ENTER) && ok && changed) w.deferred.push_back([&w] { applyBatchRename(w); });
 }
 
+// Comparaison de deux dossiers : les différences, et pour chacune le sens de la copie.
+static void drawCompare(Win& w, float W, float H) {
+    auto c = w.cmp; auto& in = ui->in; if (!c) { closeOverlay(w); return; }
+    auto quit = [&] { c->stop = true; w.cmp.reset(); closeOverlay(w); };
+    gfx.fill({0, 0, W, H}, rgb(0, .38f)); Rect b{0, 0, std::min(1000.f, W - 40), std::min(660.f, H - 40)}; b.x = (W - b.w) / 2; b.y = (H - b.h) / 2; gfx.fill(b, th.popup, 8); gfx.stroke(b, th.line, 8); b = b.inset(18, 14);
+    gfx.text(b.cutT(30), tr(L"Comparer deux dossiers"), F_BOLD, th.text);
+    { Rect h = b.cutT(46); const float hw = (h.w - 16) / 2; for (int k = 0; k < 2; k++) { Rect x{k ? h.r() - hw : h.x, h.y, hw, h.h}; wstring p = isRemote(c->root[k]) ? toUrl(c->root[k]) : c->root[k]; gfx.text(x.cutT(18), k ? tr(L"À droite") : tr(L"À gauche"), F_SMALL, th.dim); gfx.text(x.cutT(22), p, F_UI, th.text); ui->tooltip(x, p); } }
+    Rect foot = b.cutB(40); b.cutB(8); foot.cutT(8);
+    if (!c->done) {
+        ui->anim = true; gfx.fill(b, th.panel, 5); gfx.text({b.x, b.y + b.h / 2 - 26, b.w, 24}, tr(L"Lecture des dossiers..."), F_UI, th.dim, A_CENTER); gfx.text({b.x, b.y + b.h / 2, b.w, 20}, plural(c->dirs, L"dossier lu", L"dossiers lus"), F_SMALL, th.faint, A_CENTER);
+        if (ui->button(uid(&w, 801), foot.cutR(100), nullptr, tr(L"Annuler")) || ui->key(VK_ESCAPE)) quit();
+        return;
+    }
+    auto& rows = c->rows; const int n = (int)rows.size(); const float rh = 30, iw = std::min(200.f, b.w * .22f), aw = 48;
+    auto columns = [&](Rect r, Rect& L, Rect& A, Rect& Rt) { Rt = r.cutR(iw); A = r.cutR(aw); L = r.cutR(iw); return r; };
+    { Rect L, A, Rt, r = b.cutT(24).inset(8, 0); r.cutR(10); r = columns(r, L, A, Rt); if (n) gfx.text(r.inset(32, 0), plural(n, L"différence", L"différences"), F_SMALL, th.dim); gfx.text(L.inset(6, 0), tr(L"Gauche"), F_SMALL, th.dim); gfx.text(Rt.inset(6, 0), tr(L"Droite"), F_SMALL, th.dim); }
+    gfx.fill(b, th.panel, 5); Rect l = b.inset(6, 4);
+    if (!n) gfx.text(l, c->errs.empty() ? wstring(c->rough ? tr(L"Aucune différence : mêmes fichiers, mêmes tailles.") : tr(L"Aucune différence : mêmes fichiers, mêmes tailles, mêmes dates.")) : c->errs[0], F_UI, c->errs.empty() ? th.dim : th.danger, A_CENTER);
+    ui->clip(l); if (ui->hover(l)) c->target -= in.wheel * rh * 3; c->target = std::clamp(c->target, 0.f, std::max(0.f, n * rh - l.h));
+    for (int i = std::max(0, (int)(c->scroll / rh)); i < n; i++) {
+        Rect r{l.x, l.y + i * rh - c->scroll, l.w - 10, rh}; if (r.y > l.b()) break; auto& x = rows[i]; if (ui->hover(r)) gfx.fill(r, th.hover, 4);
+        Rect L, A, Rt; r = columns(r, L, A, Rt).inset(8, 0); const int k0 = x.has[0] ? 0 : 1; const bool dir = x.dir[k0];
+        Rect ic = r.cutL(24); drawIcon(L"\\", dir ? L"" : extOf(x.rel), dir, {ic.x, ic.y + (rh - 16) / 2, 16, 16}); ui->tooltip(r, prettyName(x.rel));
+        const size_t s = x.rel.rfind(L'\\'); Rect nm = r; if (s != wstring::npos) nm.cutL(gfx.text(nm, prettyName(x.rel.substr(0, s + 1)), F_UI, th.faint)); gfx.text(nm, prettyName(x.rel.substr(s + 1)), F_UI, th.text);
+        for (int k = 0; k < 2; k++) {
+            Rect z = (k ? Rt : L).inset(6, 0); if (!x.has[k]) { gfx.text(z, tr(L"Absent"), F_SMALL, th.faint); continue; }
+            const bool newer = x.has[1 - k] && !x.dir[0] && !x.dir[1] && x.mtime[k] > x.mtime[1 - k] + (c->rough ? 26 * 3600 : 2);
+            gfx.text(z, x.dir[k] ? wstring(tr(L"Dossier")) : fmtSize(x.size[k]) + L"   " + fmtDate(x.mtime[k]), F_SMALL, newer ? th.text : th.dim);
+        }
+        Rect a{A.x + (A.w - 34) / 2, A.y + (rh - 24) / 2, 34, 24}; const bool clash = x.has[0] && x.has[1] && x.dir[0] != x.dir[1];
+        if (ui->button(uid(&w, 802, i), a, x.way > 0 ? IC_FWD : x.way < 0 ? IC_BACK : nullptr, x.way ? L"" : L"–", x.way != 0, x.can != 0)) {
+            const int seq[3] = {1, -1, 0}, from = x.way > 0 ? 0 : x.way < 0 ? 1 : 2;
+            for (int m = 1; m <= 3; m++) if (int v = seq[(from + m) % 3]; !v || (v > 0 && x.can & 1) || (v < 0 && x.can & 2)) { x.way = v; break; }
+        }
+        ui->tooltip(a, clash ? tr(L"Un fichier d'un côté, un dossier de l'autre") : x.way > 0 ? tr(L"Copier vers la droite. Cliquez pour changer.") : x.way < 0 ? tr(L"Copier vers la gauche. Cliquez pour changer.") : x.has[0] && x.has[1] ? (c->rough ? tr(L"Tailles différentes, dates imprécises sur ce serveur. Cliquez pour choisir le sens.") : tr(L"Même date, tailles différentes. Cliquez pour choisir le sens.")) : tr(L"Ne rien copier. Cliquez pour changer."));
+    }
+    ui->unclip(); ui->scrollbar(uid(&w, 806), {b.r() - 9, b.y, 8, b.h}, n * rh, l.h, c->target, c->scroll); c->scroll = ui->smooth(c->scroll, c->target);
+    int count[2]{}; u64 bytes[2]{}; for (auto& r : rows) if (r.way) { int k = r.way > 0 ? 0 : 1; count[k]++; if (!r.dir[k]) bytes[k] += r.size[k]; } const bool any = count[0] + count[1] > 0;
+    bool go = ui->button(uid(&w, 803), foot.cutR(110), nullptr, tr(L"Copier"), false, any, any); foot.cutR(8);
+    if (ui->button(uid(&w, 804), foot.cutR(90), nullptr, tr(L"Fermer")) || ui->key(VK_ESCAPE)) { quit(); return; }
+    if (n) for (int k = 0; k < 2; k++) {
+        Rect t = foot.cutL(40); foot.cutL(4); if (ui->button(uid(&w, 805, k), t, k ? IC_BACK : IC_FWD)) for (auto& r : rows) r.way = r.can & (k ? 2 : 1) ? (k ? -1 : 1) : 0;
+        ui->tooltip(t, k ? tr(L"Tout copier vers la gauche") : tr(L"Tout copier vers la droite"));
+    }
+    foot.cutL(10); if (!c->errs.empty() && n) { wstring e = plural(c->errs.size(), L"dossier illisible", L"dossiers illisibles"), all; Rect er = foot.cutR(gfx.width(e, F_SMALL) + 16); gfx.text(er, e, F_SMALL, th.danger); for (auto& s : c->errs) all += (all.empty() ? L"" : L"\n") + s; ui->tooltip(er, all); }
+    if (c->rough) { wstring s = tr(L"Comparé par la taille : dates imprécises sur ce serveur"); gfx.text(foot.cutR(gfx.width(s, F_SMALL) + 16), s, F_SMALL, th.faint); }
+    wstring sum; for (int k = 0; k < 2; k++) if (count[k]) sum += (sum.empty() ? L"" : L"      ") + wstring(k ? L"← " : L"→ ") + plural(count[k], L"élément", L"éléments") + (bytes[k] ? L", " + fmtSize(bytes[k]) : L"");
+    if (n) gfx.text(foot, any ? sum : wstring(tr(L"Rien à copier")), F_SMALL, th.dim);
+    if ((go || ui->key(VK_RETURN)) && any) w.deferred.push_back([&w] { copyDifferences(w); w.cmp.reset(); closeOverlay(w); });
+}
+
 // ================================================================ fenêtre
 static void drawCaption(Win& w, float W) {
     bool mx = IsZoomed(w.h); Rect r{W - CAPW, 0, CAPW, 34}; const wchar_t* ic[] = {IC_MIN, mx ? IC_RESTORE : IC_MAX, IC_CLOSE};
@@ -685,7 +736,7 @@ void drawWindow(Win& w, float W, float H) {
     drawNode(w, *w.root, r, W); drawCaption(w, W);
     if (over) {  // ouverture en fondu
         float a = cfg.anim ? (float)std::min(1.0, (nowMs() - w.overlayAt + 16) / 110) : 1; bool soft = a < 1 && gfx.on; if (a < 1) ui->anim = true; if (soft) gfx.pushAlpha(a); ui->layer = 1;
-        switch (w.overlay) { case Overlay::Palette: drawPaletteBox(w, W, H); break; case Overlay::Menu: drawMenuBox(w, W, H); break; case Overlay::Options: drawOptions(w, W, H); break; case Overlay::Zoom: drawZoomBox(w, W, H); break; case Overlay::Kinds: drawKindsBox(w, W, H); break; case Overlay::Server: drawServer(w, W, H); break; case Overlay::Ask: drawAsk(w, W, H); break; default: drawBatch(w, W, H); }
+        switch (w.overlay) { case Overlay::Palette: drawPaletteBox(w, W, H); break; case Overlay::Menu: drawMenuBox(w, W, H); break; case Overlay::Options: drawOptions(w, W, H); break; case Overlay::Zoom: drawZoomBox(w, W, H); break; case Overlay::Kinds: drawKindsBox(w, W, H); break; case Overlay::Server: drawServer(w, W, H); break; case Overlay::Ask: drawAsk(w, W, H); break; case Overlay::Compare: drawCompare(w, W, H); break; default: drawBatch(w, W, H); }
         if (soft) gfx.popAlpha();
     }
 

@@ -585,6 +585,7 @@ void fileMenu(Win& w, Tab& t, float x, float y, bool bg) {
         sep(); auto flag = [&](const wchar_t* l, const wchar_t* k, bool Settings::*b) { m.push_back({.label = l, .keys = k, .fn = [=] { cfg.*b = !(cfg.*b); applySettings(); saveSettings(); }, .on = cfg.*b}); };
         flag(tr(L"Extensions des fichiers"), L"", &Settings::showExt); flag(tr(L"Fichiers cachés"), L"Ctrl+H", &Settings::showHidden); flag(tr(L"Fichiers système"), L"", &Settings::showSystem); flag(tr(L"Récents en tête"), L"", &Settings::recentFirst); sep();
         m.push_back({IC_REFRESH, tr(L"Actualiser"), L"F5", [=] { refresh(*T); }});
+        if (canCompare(w)) m.push_back({IC_SPLITR, tr(L"Comparer avec le panneau voisin"), L"", [=] { compareFolders(*W); }});
         if (!remote || folder[0] == L's') m.push_back({IC_TERMINAL, tr(L"Ouvrir un terminal ici"), L"", [=] { remote ? remoteTerminal(*W, folder) : openTerminal(folder); }});
         if (remote && !isZip(folder) && !siteOf(folder)) m.push_back({IC_ADD, tr(L"Enregistrer ce serveur..."), L"", [=] { editServer(*W, -2); }});
         m.push_back({isBookmark(folder) ? IC_STARF : IC_STAR, isBookmark(folder) ? tr(L"Retirer des signets") : tr(L"Ajouter aux signets"), L"Ctrl+B", [=] { toggleBookmark(folder); }});
@@ -631,6 +632,7 @@ const vector<Cmd> commands = {
     {IC_SPLITR, tr(L"Diviser à droite"), L"Ctrl+D", 'D', M_CTRL, [](Win& w) { split(w, w.focus, 1, newTab(w.tab().path)); }},
     {IC_SPLITB, tr(L"Diviser en bas"), L"Ctrl+Maj+D", 'D', M_CTRL | M_SHIFT, [](Win& w) { split(w, w.focus, 3, newTab(w.tab().path)); }},
     {IC_RIGHT, tr(L"Panneau suivant"), L"F6", VK_F6, 0, [](Win& w) { vector<Panel*> v; eachPanel(w.root.get(), [&](Panel& p) { v.push_back(&p); }); auto i = std::find(v.begin(), v.end(), w.focus) - v.begin(); w.focus = v[(i + 1) % v.size()]; w.ui.focus = 0; }},
+    {IC_SPLITR, tr(L"Comparer avec le panneau voisin"), L"", 0, 0, [](Win& w) { compareFolders(w); }},
     {IC_PANE, tr(L"Afficher ou masquer la barre latérale"), L"Ctrl+Maj+B", 'B', M_CTRL | M_SHIFT, [](Win& w) { w.sidebar = !w.sidebar; }},
     {IC_INFO, tr(L"Afficher ou masquer l'inspecteur"), L"Espace", VK_SPACE, 0, [](Win& w) { w.inspector = !w.inspector; }},
     {IC_LIST, tr(L"Vue détails"), L"Ctrl+1", '1', M_CTRL, [](Win& w) { setZoom(w.tab(), 0); }},

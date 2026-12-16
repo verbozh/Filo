@@ -2,6 +2,7 @@
 #include "servers.h"
 #include <cmath>
 #include <map>
+#include <set>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -16,7 +17,7 @@ static u64 ftOf(const FILETIME& f) { return (u64)f.dwHighDateTime << 32 | f.dwLo
 namespace {
 struct Job {
     Op op = Op::Copy; vector<wstring> src; wstring dst, exact, title; std::function<void(bool)> after;  // exact : un seul fichier, vers ce chemin local
-    wstring zipTo; vector<wstring> made; bool renameAfter = false, fresh = false;  // fresh : arriver sous un nom libre, sans fusionner  // zipTo : archive à créer ; made : noms arrivés dans dst, à sélectionner
+    wstring zipTo; vector<wstring> made, rels; bool renameAfter = false, fresh = false;  // rels : chemin d'arrivée de chaque source, relatif à dst, sans demander avant de remplacer  // fresh : arriver sous un nom libre, sans fusionner  // zipTo : archive à créer ; made : noms arrivés dans dst, à sélectionner
     std::atomic<bool> cancel{false}; std::atomic<u64> done{0}, total{0}; std::atomic<int> n{0}, files{0}; std::atomic<bool> over{false};
     std::mutex m; wstring now; vector<wstring> errs; vector<Conn*> live;
     double born = nowMs(), cancelAt = 0, lastAt = 0, speed = 0; u64 lastDone = 0;  // thread d'interface
@@ -111,9 +112,14 @@ struct Runner {
         RItem i; i.size = j.done - base; i.mtime = mtime; if (old) i.mode = old->mode, i.uid = old->uid, i.gid = old->gid, i.link = old->link; content(parentOf(to))[leafOf(to)] = i;
     }
     void copyFile(const Ent& e, const wstring& to, const RItem* old) {
-        const bool a = isRemote(e.src), b = isRemote(to); if (a && !b) { download(e.src, to, e.mtime); return; } if (!a) { upload(e.src, to, e.mtime, old); return; }
+        const bool a = isRemote(e.src), b = isRemote(to); if (!a && !b) { localCopy(e.src, to); return; } if (a && !b) { download(e.src, to, e.mtime); return; } if (!a) { upload(e.src, to, e.mtime, old); return; }
         wchar_t d[MAX_PATH], f[MAX_PATH]; GetTempPathW(MAX_PATH, d); if (!GetTempFileNameW(d, L"flo", 0, f)) throw RemoteError{lastErrorText(GetLastError())}; struct Rm { wstring p; ~Rm() { DeleteFileW(p.c_str()); } } rm{f};  // d'un serveur à l'autre, en passant par ce PC
         download(e.src, f, 0); upload(f, to, e.mtime, old);
+    }
+
+    static DWORD CALLBACK copied(LARGE_INTEGER, LARGE_INTEGER done, LARGE_INTEGER, LARGE_INTEGER, DWORD, DWORD, HANDLE, HANDLE, LPVOID p) { auto* x = (std::pair<Job*, u64>*)p; x->first->done = x->second + (u64)done.QuadPart; return x->first->cancel ? PROGRESS_CANCEL : PROGRESS_CONTINUE; }
+    void localCopy(const wstring& from, const wstring& to) {  // d'un dossier de ce PC à un autre ; la date de modification suit
+        std::pair<Job*, u64> x{&j, j.done}; if (!CopyFileExW(longPath(from).c_str(), longPath(to).c_str(), copied, &x, nullptr, 0)) { DWORD e = GetLastError(); check(); throw RemoteError{lastErrorText(e)}; }
     }
 
     // --- suppression : un lien est retiré, jamais suivi
@@ -147,6 +153,7 @@ struct Runner {
     void run() {
         if (!j.zipTo.empty()) { makeZip(); return; }
         if (!j.exact.empty()) { const wstring& s = j.src[0]; RItem i; { std::lock_guard g(j.m); j.now = prettyName(leafOf(s)); } retry([&] { if (!conn(s).stat(serverPath(s), i)) throw RemoteError{L"introuvable"}; }); j.total = i.size; j.files = 1; download(s, j.exact, i.mtime); j.n = 1; return; }
+        if (!j.rels.empty()) policy = REPLACE;  // le sens de chaque copie a été choisi en comparant
         if (j.op == Op::Erase) { for (auto& s : j.src) { check(); eraseTop(s); } return; }
         if (isRemote(j.dst)) retry([&] { j.dst = resolveHome(conn(j.dst), j.dst); }); const bool toLocal = !isRemote(j.dst), move = j.op == Op::Move; vector<char> keep(j.src.size(), 0), whole(j.src.size(), 0); std::unordered_set<wstring> topNames;
         // même serveur : déplacer, c'est renommer
@@ -165,7 +172,8 @@ struct Runner {
             try {
                 RItem i; if (isRemote(s)) retry([&] { if (!conn(s).stat(serverPath(s), i)) throw RemoteError{L"introuvable"}; }); else if (!existing(s, i)) throw RemoteError{L"introuvable"};
                 wstring n = isZip(s) && s == remoteRoot(s) ? withoutExt(leafOf(zipFile(s))) : leafOf(s.size() == 3 ? s.substr(0, 1) : s);  // une archive entière arrive dans un dossier à son nom
-                if (toLocal) n = localName(L"", n); if (parentOf(s) == j.dst || j.fresh) { wstring q = joinPath(j.dst, n); RItem x; if (existing(q, x)) q = freeName(q); n = leafOf(q); } j.made.push_back(n);  // copie sur place
+                if (!j.rels.empty()) { n = j.rels[t]; if (toLocal) { size_t k = n.rfind(L'\\'); n = n.substr(0, k + 1) + safeLocalName(n.substr(k + 1)); } }  // le dossier parent existe déjà de ce côté, sous son propre nom
+                else { if (toLocal) n = localName(L"", n); if (parentOf(s) == j.dst || j.fresh) { wstring q = joinPath(j.dst, n); RItem x; if (existing(q, x)) q = freeName(q); n = leafOf(q); } j.made.push_back(n); }  // copie sur place
                 size_t before = j.errors(); add({s, n, i.dir, i.size, i.mtime, t}); if (i.dir) { if (isRemote(s)) walkRemote(s, n, t, toLocal); else walkLocal(s, n, t); } if (j.errors() > before) keep[t] = 1;
             } catch (RemoteError& e) { if (e.lost || e.canceled) throw; j.error(prettyName(leafOf(s)), e.text); keep[t] = 1; }
         }
@@ -216,6 +224,90 @@ void runOp(Win& w, Op op, vector<wstring> src, const wstring& dst) {
     }
     for (auto& [root, v] : by) { auto j = std::make_shared<Job>(); j->op = op; j->src = v; j->dst = dst; j->title = isZip(root) ? trf(L"Extraction de {}", {siteName(root)}) : !isRemote(dst) ? trf(L"Téléchargement depuis {}", {siteName(root)}) : root == remoteRoot(dst) ? trf(op == Op::Move ? L"Déplacement sur {}" : L"Copie sur {}", {siteName(root)}) : trf(L"Envoi vers {}", {siteName(dst)}); start(j); }
 }
+// ================================================================ comparaison de deux dossiers
+namespace {
+struct CmpEnt { wstring name; bool dir = false; u64 size = 0; u32 mtime = 0; };
+struct CmpSide {
+    wstring root; std::unique_ptr<Lease> l; bool hidden = false, system = false;
+    vector<CmpEnt> list(const wstring& rel, const std::atomic<bool>& stop) {  // lève RemoteError
+        const wstring p = rel.empty() ? root : joinPath(root, rel); vector<CmpEnt> v;
+        if (!isRemote(p)) {
+            WIN32_FIND_DATAW d; HANDLE h = FindFirstFileExW((longPath(p) + L"\\*").c_str(), FindExInfoBasic, &d, FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+            if (h == INVALID_HANDLE_VALUE) { DWORD e = GetLastError(); if (e == ERROR_FILE_NOT_FOUND) return v; throw RemoteError{lastErrorText(e)}; }
+            do {
+                wstring n = d.cFileName; DWORD a = d.dwFileAttributes; if (n == L"." || n == L"..") continue;
+                if ((a & FILE_ATTRIBUTE_HIDDEN && !hidden) || (a & FILE_ATTRIBUTE_SYSTEM && !system) || (a & FILE_ATTRIBUTE_REPARSE_POINT && IsReparseTagNameSurrogate(d.dwReserved0))) continue;  // ce que les options masquent, et les liens
+                v.push_back({n, (a & FILE_ATTRIBUTE_DIRECTORY) != 0, (u64)d.nFileSizeHigh << 32 | d.nFileSizeLow, ftToUnix(ftOf(d.ftLastWriteTime))});
+            } while (FindNextFileW(h, &d));
+            FindClose(h); return v;
+        }
+        for (int k = 0;; k++) try {
+            if (!l) l = std::make_unique<Lease>(remoteRoot(root));
+            for (auto& i : l->c->list(serverPath(p))) if (!i.link && (hidden || i.name[0] != '.')) v.push_back({nameFromServer(i.name), i.dir, i.size, i.mtime});
+            return v;
+        } catch (RemoteError& e) { if (e.lost && l) { l->bad = true; l.reset(); } if (!e.lost || e.auth || e.canceled || k == 2 || stop) throw; v.clear(); Sleep(1000); }
+    }
+};
+bool sameTime(u32 a, u32 b) { u32 d = a > b ? a - b : b - a; return d <= 2 || ((a % 60 == 0 || b % 60 == 0) && d < 60); }  // FAT : à 2 s près ; FTP sans MLSD : à la minute
+
+void compareRun(Compare& c) {
+    CmpSide s[2]; auto fail = [&](const wstring& where, const wstring& why) { if (c.errs.size() < 200) c.errs.push_back(where + (english() ? L": " : L" : ") + tr(why.c_str())); };
+    for (int k = 0; k < 2; k++) {
+        s[k].hidden = c.hidden; s[k].system = c.system; c.real[k] = c.root[k];
+        if (isRemote(c.root[k])) try { s[k].l = std::make_unique<Lease>(remoteRoot(c.root[k])); c.real[k] = resolveHome(*s[k].l->c, c.root[k]); } catch (RemoteError& e) { fail(siteName(c.root[k]), e.text); return; }
+        s[k].root = c.real[k]; if (s[k].l && !s[k].l->c->exactTimes()) c.rough = true;
+    }
+    const bool fold = !isRemote(c.real[0]) || !isRemote(c.real[1]);  // Windows ne distingue pas « Note » de « note »
+    const int toR = isZip(c.real[1]) ? 0 : 1, toL = isZip(c.real[0]) ? 0 : 2;  // une archive ne se modifie pas
+    struct Dir { wstring rel[2]; int depth = 0; }; vector<Dir> todo(1); vector<CmpRow> rows;
+    while (!todo.empty() && !c.stop) {
+        Dir d = std::move(todo.back()); todo.pop_back(); vector<CmpEnt> v[2]; bool bad = false;
+        for (int k = 0; k < 2; k++) try { v[k] = s[k].list(d.rel[k], c.stop); } catch (RemoteError& e) { fail(d.rel[k].empty() ? prettyName(leafOf(c.real[k])) : prettyName(d.rel[k]), e.text); bad = true; }
+        c.dirs++; if (bad) continue;
+        auto rel = [&](int k, const wstring& n) { return d.rel[k].empty() ? n : d.rel[k] + L"\\" + n; };
+        auto row = [&](const CmpEnt* a, const CmpEnt* b) {  // de chaque côté : son propre nom, ou celui qu'aura la copie
+            CmpRow r; const CmpEnt* e[2] = {a, b};
+            for (int k = 0; k < 2; k++) { r.path[k] = rel(k, (e[k] ? e[k] : e[1 - k])->name); if (e[k]) r.has[k] = true, r.dir[k] = e[k]->dir, r.size[k] = e[k]->size, r.mtime[k] = e[k]->mtime; }
+            r.rel = r.path[a ? 0 : 1]; return r;
+        };
+        std::unordered_map<wstring, size_t> at; for (size_t i = 0; i < v[0].size(); i++) at[fold ? foldWide(v[0][i].name) : v[0][i].name] = i; vector<char> used(v[0].size());
+        for (auto& b : v[1]) {
+            auto it = at.find(fold ? foldWide(b.name) : b.name); if (it == at.end() || used[it->second]) { CmpRow r = row(nullptr, &b); r.can = toL; r.way = toL ? -1 : 0; rows.push_back(std::move(r)); continue; }
+            auto& a = v[0][it->second]; used[it->second] = 1;
+            if (a.dir && b.dir) { if (d.depth < 64) todo.push_back({{rel(0, a.name), rel(1, b.name)}, d.depth + 1}); continue; }
+            if (a.dir != b.dir) { rows.push_back(row(&a, &b)); continue; }  // un fichier d'un côté, un dossier de l'autre : rien à proposer
+            const u32 gap = a.mtime > b.mtime ? a.mtime - b.mtime : b.mtime - a.mtime; const bool st = c.rough ? a.size == b.size || gap < 26 * 3600 : sameTime(a.mtime, b.mtime);  // dates imprécises : seul un jour d'écart compte
+            if (c.rough ? a.size == b.size : st && a.size == b.size) continue;
+            CmpRow r = row(&a, &b); r.can = toR | toL; r.way = st ? 0 : a.mtime > b.mtime ? (toR ? 1 : 0) : (toL ? -1 : 0); rows.push_back(std::move(r));  // le plus récent remplace l'autre ; même date et tailles différentes : à l'utilisateur de choisir
+        }
+        for (size_t i = 0; i < v[0].size(); i++) if (!used[i]) { CmpRow r = row(&v[0][i], nullptr); r.can = toR; r.way = toR ? 1 : 0; rows.push_back(std::move(r)); }
+    }
+    std::sort(rows.begin(), rows.end(), [](const CmpRow& x, const CmpRow& y) { return _wcsicmp(x.rel.c_str(), y.rel.c_str()) < 0; }); c.rows = std::move(rows);
+}
+}
+static Panel* neighbour(Win& w) { Panel* o = nullptr; eachPanel(w.root.get(), [&](Panel& p) { if (&p != w.focus && !o && !p.tab().path.empty()) o = &p; }); return o; }
+bool canCompare(Win& w) { return !w.tab().path.empty() && neighbour(w); }
+void compareFolders(Win& w) {
+    Panel* o = neighbour(w); if (w.tab().path.empty() || !o) { toast(w, tr(L"Ouvrez l'autre dossier dans un panneau à côté (Ctrl+D), puis comparez")); return; }
+    Panel *a = w.focus, *b = o; if (b->rect.x < a->rect.x - 1 || (std::abs(b->rect.x - a->rect.x) <= 1 && b->rect.y < a->rect.y)) std::swap(a, b);  // à gauche, ou en haut
+    const wstring p = a->tab().path, q = b->tab().path; if (same(p, q)) { toast(w, tr(L"Les deux panneaux montrent le même dossier"), true); return; }
+    auto inside = [](const wstring& x, const wstring& y) { return y.size() > x.size() && same(y.substr(0, x.size()), x) && (x.back() == L'\\' || y[x.size()] == L'\\'); };
+    if (inside(p, q) || inside(q, p)) { toast(w, tr(L"Un des dossiers est à l'intérieur de l'autre"), true); return; }
+    for (Panel* x : {a, b}) if (x->tab().list.offline) { toast(w, trf(L"Connectez-vous d'abord à {}", {siteName(x->tab().path)}), true); return; }  // la demande de mot de passe resterait cachée sous la comparaison
+    if (w.cmp) w.cmp->stop = true; auto c = std::make_shared<Compare>(); c->root[0] = p; c->root[1] = q; c->hidden = cfg.showHidden; c->system = cfg.showSystem;
+    w.cmp = c; w.overlay = Overlay::Compare; w.ui.focus = 0; invalidate(w);
+    std::thread([c] { try { compareRun(*c); } catch (RemoteError& e) { c->errs.push_back(tr(e.text.c_str())); } catch (std::exception&) { c->errs.push_back(tr(L"erreur inattendue")); } c->done = true; onUi([] { invalidateAll(); }); }).detach();
+}
+void copyDifferences(Win& w) {
+    auto c = w.cmp; if (!c || !c->done) return;
+    for (int way : {1, -1}) {
+        const int from = way > 0 ? 0 : 1, to = 1 - from; auto j = std::make_shared<Job>(); std::set<wstring> top;
+        for (auto& r : c->rows) if (r.way == way) { j->src.push_back(joinPath(c->real[from], r.path[from])); j->rels.push_back(r.path[to]); top.insert(r.path[to].substr(0, r.path[to].find(L'\\'))); }
+        if (j->src.empty()) continue; const wstring& d = c->real[to];
+        j->dst = d; j->made.assign(top.begin(), top.end()); j->title = trf(L"Copie des différences vers {}", {isRemote(d) && d == remoteRoot(d) ? siteName(d) : prettyName(leafOf(d))}); start(j);
+    }
+}
+
 // ================================================================ lecteurs réseau, par les fenêtres de Windows
 void connectDrive(Win& w) { if (WNetConnectionDialog(w.h, RESOURCETYPE_DISK) == NO_ERROR) { refreshDrives(); std::thread([] { app.engine.rescanDrives(); }).detach(); } }
 static void disconnectDrive(const wstring& path, const wstring& label) {

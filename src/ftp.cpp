@@ -174,6 +174,7 @@ struct Ftp : Conn {
     void unlink(const string& p) override { must("DELE " + p); }
     void rename(const string& a, const string& b) override { string t; int c = cmd("RNFR " + a, t); if (c / 100 != 3) throw RemoteError{why(c, t)}; must("RNTO " + b); }
     void chmod(const string& p, u32 mode) override { char b[16]; sprintf_s(b, "%03o", mode); string t; int c = cmd(string("SITE CHMOD ") + b + " " + p, t); if (c / 100 != 2) throw RemoteError{L"ce serveur ne permet pas de changer les droits"}; }
+    bool exactTimes() override { return mlsd && mfmt; }  // LIST : à la minute, sans l'heure pour les vieux fichiers, à l'heure du serveur
     void touch(const string& p, u32 u) override { if (!mfmt) return; FILETIME f; u64 v = unixToFt(u); f.dwLowDateTime = (DWORD)v; f.dwHighDateTime = (DWORD)(v >> 32); SYSTEMTIME s; FileTimeToSystemTime(&f, &s); char b[32]; sprintf_s(b, "%04d%02d%02d%02d%02d%02d", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond); string t; cmd(string("MFMT ") + b + " " + p, t); }
     void get(const string& p, const Sink& to, u64 at) override {
         Link d; u64 skip = data(d, "RETR " + p, at) ? 0 : at; struct G { Ftp& f; Link& d; ~G() { f.drop(d); } } g{*this, d}; vector<char> b(65536); bool cut = false;  // sans REST : on lit et on jette le début

@@ -34,6 +34,7 @@ struct Conn {  // une connexion ne sert qu'à un thread à la fois ; seul abort(
     virtual vector<RItem> list(const string& dir) = 0;
     virtual bool stat(const string& p, RItem& o, bool follow = true) = 0;  // faux si l'élément n'existe pas
     virtual bool junction(const string&) { return false; }            // dossier qui renvoie ailleurs sans s'annoncer comme un lien
+    virtual bool exactTimes() { return true; }                        // dates lues à la seconde et conservées à l'envoi
     virtual void mkdir(const string& p) = 0;
     virtual void rmdir(const string& p) = 0;
     virtual void unlink(const string& p) = 0;

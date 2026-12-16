@@ -64,7 +64,16 @@ struct Node { std::unique_ptr<Panel> panel; bool horiz = true; float ratio = .5f
 struct MenuItem { const wchar_t* icon = nullptr; wstring label, keys; std::function<void()> fn; bool sep = false, enabled = true, danger = false, on = false; };
 struct PalItem { const wchar_t* icon = nullptr; wstring title, sub, path, keys; bool dir = false; std::function<void()> fn; int sec = -1; bool dim = false; };  // sec >= 0 : titre de rubrique
 struct PalState { wstring text, sel; };
-enum class Overlay : u8 { None, Palette, Menu, BatchRename, Options, Zoom, Kinds, Server, Ask };
+enum class Overlay : u8 { None, Palette, Menu, BatchRename, Options, Zoom, Kinds, Server, Ask, Compare };
+
+// Comparaison de deux dossiers : 0 à gauche, 1 à droite
+struct CmpRow { wstring rel, path[2]; u64 size[2]{}; u32 mtime[2]{}; bool has[2]{}, dir[2]{}; int way = 0, can = 0; };  // path : chemin relatif de chaque côté ; way : 1 vers la droite, -1 vers la gauche, 0 rien ; can : 1 vers la droite possible, 2 vers la gauche
+struct Compare {
+    wstring root[2], real[2]; bool hidden = false, system = false, rough = false;  // rough : un serveur aux dates imprécises, les fichiers sont comparés par la taille  // real : racines résolues (« ~ ») ; hidden, system : options au lancement
+    std::atomic<bool> stop{false}, done{false}; std::atomic<u64> dirs{0};
+    vector<CmpRow> rows; vector<wstring> errs;  // remplis par le thread de comparaison, lus après done
+    float scroll = 0, target = 0;
+};
 
 struct Win {
     HWND h = nullptr; Surface surf; UI ui; float scale = 1;
@@ -79,7 +88,7 @@ struct Win {
     vector<MenuItem> menu; TextEdit menuFilter; int menuSel = -1; float menuX = 0, menuY = 0;
     TextEdit brFind, brRepl, brTpl; vector<wstring> brPaths; vector<std::pair<bool, u32>> brInfo;  // dossier, date
     float brScroll = 0, brTarget = 0;
-    std::shared_ptr<struct Ask> ask; std::shared_ptr<struct ServerForm> srv;
+    std::shared_ptr<struct Ask> ask; std::shared_ptr<struct ServerForm> srv; std::shared_ptr<Compare> cmp;
     std::shared_ptr<Preview> preview; wstring previewKey; float prevScroll = 0, prevTarget = 0;
     wstring toast; double toastAt = 0; bool toastErr = false;
     vector<std::function<void()>> deferred;     // actions modales, exécutées hors du dessin
@@ -183,7 +192,9 @@ void serverMenu(Win& w, int index, float x, float y);
 void driveMenu(Win& w, const wstring& path, float x, float y);
 void connectDrive(Win& w);
 void compressZip(Win& w, const vector<wstring>& src);   // une archive à côté du premier élément
-void extractHere(Win& w, const vector<wstring>& zips);  // chaque archive dans un dossier à son nom                       // la fenêtre « Connecter un lecteur réseau » de Windows
+void extractHere(Win& w, const vector<wstring>& zips);
+bool canCompare(Win& w); void compareFolders(Win& w);   // le dossier de ce panneau avec celui du panneau voisin
+void copyDifferences(Win& w);                           // copie dans le sens choisi pour chaque différence  // chaque archive dans un dossier à son nom                       // la fenêtre « Connecter un lecteur réseau » de Windows
 void setPassword(const wstring& path, const wstring& password);  // pour cette session
 void pumpAsks(Win& w);                       // ouvre la question suivante si rien d'autre n'est affiché
 void drawAsk(Win& w, float W, float H); void drawServer(Win& w, float W, float H);

@@ -87,6 +87,12 @@ Les noms contenant `..` ou un chemin absolu sont ramenés à l'intérieur de l'a
 
 `ZipWriter` écrit une archive avec son propre Deflate : chaînes de hachage, recherche paresseuse, puis pour chaque bloc le plus petit de Huffman dynamique, Huffman fixe ou stocké. Un fichier est découpé en morceaux de 1 Mo compressés en parallèle, chacun amorcé avec les 32 Ko qui le précèdent. Les noms sont en UTF-8, zip64 prend le relais au-delà de 4 Go. L'archive est écrite sous `.filopart` puis renommée. `filo-bench.exe zipw dossier archive.zip` mesure la vitesse.
 
+## Comparaison de dossiers
+
+`compareRun` (transfers.cpp) lit les deux arborescences dans un thread, avec une connexion empruntée par côté, et ne descend que dans les dossiers présents des deux côtés. Les noms sont rapprochés sans tenir compte de la casse dès qu'un côté est local. Deux fichiers sont égaux s'ils ont la même taille et la même date à 2 s près, ou à la minute si l'une des dates tombe sur une minute ronde (FTP). `Conn::exactTimes` est faux pour un serveur FTP sans `MLSD` ou `MFMT` : la comparaison se fait alors sur la taille.
+
+La copie passe par un `Job` ordinaire dont `rels` donne le chemin d'arrivée de chaque source : le dossier parent existe déjà de ce côté, sous son propre nom, et les fichiers remplacés le sont sans question.
+
 ## Langue
 
 Le texte est écrit en français dans le code. `tr(L"…")` renvoie la traduction anglaise si la langue de Windows n'est pas le français, `trf` remplace des `{}` dans l'ordre. `FILO_LANG=en` ou `fr` force la langue.
