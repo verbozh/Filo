@@ -164,6 +164,23 @@ static void drawTabs(Win& w, Panel& p, Rect r, float W) {
 }
 
 // ================================================================ barre d'outils
+// Saisie qui désigne un endroit plutôt qu'un nom à chercher : « C:\Projets », « \\serveur\partage », « sftp://... », « %APPDATA% ».
+static wstring unquoted(wstring v) { while (!v.empty() && (v.back() == L'"' || v.back() == L' ')) v.pop_back(); while (!v.empty() && (v[0] == L'"' || v[0] == L' ')) v.erase(0, 1); return v; }
+static bool pathLike(const wstring& s) {
+    const wstring v = unquoted(s); if (v.size() < 2) return false;
+    return (iswalpha(v[0]) && v[1] == L':' && (v.size() == 2 || v[2] == L'\\' || v[2] == L'/')) || v.rfind(L"\\\\", 0) == 0 || v.find(L"://") != wstring::npos || (v[0] == L'%' && v.find(L'%', 1) != wstring::npos);
+}
+// Ouvre un dossier, ou le dossier d'un fichier en le sélectionnant ; sinon un message. clear : retirer la recherche en partant, et seulement si l'on part
+static void goTo(Win& w, Tab& t, const wstring& v, bool clear = false) {
+    auto navigate = [&](Tab& t, const wstring& p) { if (clear) { t.query.set(L""); runSearch(t, true); } ::navigate(t, p); };
+    if (wstring u, pw; v.find(L"://") != wstring::npos && fromUrl(v, u, pw)) { navigate(t, v); return; }
+    wchar_t b[4096]; wstring f = unquoted(ExpandEnvironmentStringsW(v.c_str(), b, 4096) ? b : v); if (f.size() == 2 && f[1] == L':') f += L'\\';  // « C: » seul : la racine, pas le dossier courant
+    while (f.size() > 3 && f.rfind(L"\\\\", 0) == 0 && f.back() == L'\\') f.pop_back(); if (isServerRoot(f)) { navigate(t, f); return; }  // un serveur : ses partages ; une erreur s'affiche dans la liste
+    DWORD at = GetFileAttributesW(f.c_str()); const bool dir = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY);
+    if (!dir && (extOf(f) == L"zip" || foldWide(f).find(L".zip\\") != wstring::npos)) { navigate(t, f); return; }  // dans l'archive ; une erreur s'affiche dans la liste
+    if (f.empty()) navigate(t, L""); else if (at == INVALID_FILE_ATTRIBUTES) toast(w, trf(L"Introuvable : {}", {f}), true);
+    else if (dir) navigate(t, f); else { navigate(t, parentOf(f)); t.wantSelect = {leafOf(f)}; refresh(t); }
+}
 static void drawToolbar(Win& w, Panel& p, Tab& t, Rect r) {
     Rect x = r.inset(8, 7); const bool hub = t.path.empty() && !t.searching();  // l'accueil a son propre champ de recherche
     auto nav = [&](int id, const wchar_t* ic, const wchar_t* tip, bool en, void (*fn)(Tab&)) { Rect b = x.cutL(30); x.cutL(2); if (ui->button(uid(&t, 10, id), b, ic, {}, false, en)) w.deferred.push_back([&t, fn] { fn(t); }); ui->tooltip(b, tip); };
@@ -175,6 +192,10 @@ static void drawToolbar(Win& w, Panel& p, Tab& t, Rect r) {
     // --- recherche
     gfx.fill(s, th.field, 6); gfx.stroke(s, sf ? th.accent : th.line, 6); Rect q = s; gfx.text(q.cutL(28), IC_SEARCH, F_ICON_S, sf ? th.accent : th.dim, A_CENTER);
     if (t.searching()) { Rect c = q.cutR(24); if (ui->button(uid(&t, 12), c.inset(2, 4), IC_CLOSE)) { t.query.set(L""); runSearch(t, true); } }
+    if (t.path.empty() && pathLike(t.query.s)) {  // depuis l'accueil, un chemin tapé s'ouvre avec Entrée
+        const wchar_t* l = tr(L"Entrée : ouvrir"); Rect c = q.cutR(gfx.width(l, F_SMALL) + 16).inset(1, 4); gfx.fill(c, th.selDim, 3); gfx.text(c, l, F_SMALL, th.accent, A_CENTER);
+        if (sf && ui->in.key == VK_RETURN && !ui->in.mods) { ui->in.key = 0; ui->focus = 0; wstring v = t.query.s; w.deferred.push_back([&w, &t, v] { goTo(w, t, v, true); }); }
+    }
     if ((sf || t.searching()) && !t.path.empty()) {
         const wchar_t* l = t.everywhere ? tr(L"Partout") : tr(L"Ici"); Rect c = q.cutR(gfx.width(l, F_SMALL) + 16).inset(1, 4);
         if (ui->hover(c) && ui->in.pressed[0]) { t.everywhere = !t.everywhere; t.flat = false; runSearch(t, true); ui->in.pressed[0] = false; }
@@ -193,15 +214,11 @@ static void drawToolbar(Win& w, Panel& p, Tab& t, Rect r) {
         int k = ui->edit(pid, a, t.pathEdit, tr(L"Chemin d'un dossier ou d'un fichier"));
         if (k & E_ENTER) {
             wstring v = t.pathEdit.s; t.editPath = false; ui->focus = 0;
-            w.deferred.push_back([&w, &t, v] { if (wstring u, pw; v.find(L"://") != wstring::npos && fromUrl(v, u, pw)) { navigate(t, v); return; } wchar_t b[4096]; wstring f = ExpandEnvironmentStringsW(v.c_str(), b, 4096) ? b : v; while (!f.empty() && (f.back() == L'"' || f.back() == L' ')) f.pop_back(); while (!f.empty() && (f[0] == L'"' || f[0] == L' ')) f.erase(0, 1);
-                DWORD at = GetFileAttributesW(f.c_str()); const bool dir = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY);
-                if (!dir && (extOf(f) == L"zip" || foldWide(f).find(L".zip\\") != wstring::npos)) { navigate(t, f); return; }  // dans l'archive ; une erreur s'affiche dans la liste
-                if (f.empty()) navigate(t, L""); else if (at == INVALID_FILE_ATTRIBUTES) toast(w, trf(L"Introuvable : {}", {f}), true);
-                else if (at & FILE_ATTRIBUTE_DIRECTORY) navigate(t, f); else { navigate(t, parentOf(f)); t.wantSelect = {leafOf(f)}; refresh(t); } });
+            w.deferred.push_back([&w, &t, v] { goTo(w, t, v); });
         } else if (k & (E_ESC | E_BLUR)) t.editPath = false, ui->focus = ui->focus == pid ? 0 : ui->focus;
         return;
     }
-    if (ui->hover(a)) gfx.fill(a, fade(th.hover, .8f), 6); a = a.inset(4, 0); ui->clip(a); bool used = false;
+    gfx.fill(a, th.field, 6); gfx.stroke(a, ui->hover(a) ? th.faint : th.line, 6); a = a.inset(4, 0); ui->clip(a); bool used = false;  // un champ, comme la recherche : on voit qu'on peut y taper
     struct Seg { wstring name, path; }; vector<Seg> seg; for (wstring c = t.path; !c.empty(); c = parentOf(c)) { if (!isRemote(c) || !c.ends_with(L"\\~")) seg.push_back({showLeaf(c), c}); if (cfg.shortPaths && !app.places.empty() && same(c, app.places[0].path)) break; }  // le dossier personnel suffit comme point de départ
     for (auto& g : seg) if (g.name.size() == 3 && g.name[1] == L':') g.name.pop_back();
     if (t.flat && !seg.empty()) seg[0].name += L" […]"; std::reverse(seg.begin(), seg.end()); size_t first = 0; float tot = 0; vector<float> wd; for (auto& g : seg) { wd.push_back(gfx.width(g.name, F_UI) + 12); tot += wd.back() + 14; }

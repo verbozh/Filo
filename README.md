@@ -45,6 +45,8 @@ L'exécutable est dans `bin\Filo.exe`. Autres options : `-Test` lance les tests 
 
 Les mots-clés anglais marchent aussi : `size:>10mb`, `date:yesterday`, `week`, `month`, `year`, `folder:`, `file:`.
 
+Sur l'accueil, un chemin tapé dans la recherche s'ouvre avec `Entrée` : `C:\Projets`, `\\serveur\partage`, `%APPDATA%`, `sftp://moi@exemple.fr`. Un fichier s'ouvre dans son dossier, sélectionné. `\\serveur` seul liste ses partages, comme « Réseau » dans l'Explorateur.
+
 `Ctrl+Maj+E` affiche tous les fichiers des sous-dossiers dans une seule liste. `Ctrl+K` filtre par type. `Échap` annule, une étape à la fois.
 
 « Voir ce qui prend de la place » (clic droit sur un disque, ou `Ctrl+Maj+P`) trie le dossier par taille décroissante, dossiers compris. Une barre montre la taille de chaque ligne par rapport à la plus grande.

@@ -1,6 +1,7 @@
 #include "remote.h"
 #include <commctrl.h>
 #include <winnetwk.h>
+#include <lm.h>
 #include <commoncontrols.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -13,8 +14,21 @@ static void wake() { PostMessageW(wakeWnd, WM_APP_WAKE, 0, 0); }
 static wstring longPath(const wstring& p) { return p.size() < 240 || p.rfind(L"\\\\", 0) == 0 ? p : L"\\\\?\\" + p; }
 
 // ================================================================ lecture d'un dossier
+// Partages d'un serveur Windows, comme dans « Réseau » : ceux dont le nom finit par $ sont cachés.
+static void listShares(const wstring& server, Listing& o) {
+    NET_API_STATUS r; DWORD resume = 0;
+    do {
+        SHARE_INFO_1* b = nullptr; DWORD n = 0, total = 0; r = NetShareEnum((LPWSTR)server.c_str(), 1, (LPBYTE*)&b, MAX_PREFERRED_LENGTH, &n, &total, &resume);
+        if (r == NERR_Success || r == ERROR_MORE_DATA) for (DWORD i = 0; i < n; i++) if ((b[i].shi1_type & 0xFF) == STYPE_DISKTREE) {
+            Item it; it.name = b[i].shi1_netname; it.key = foldWide(it.name); it.hid = hashStr(it.name) | 1; it.dir = true; it.hidden = !it.name.empty() && it.name.back() == L'$'; o.items.push_back(std::move(it));
+        }
+        if (b) NetApiBufferFree(b);
+    } while (r == ERROR_MORE_DATA);
+    if (r != NERR_Success && o.items.empty()) o.err = r < NERR_BASE ? r : ERROR_BAD_NETPATH;
+}
 void listDir(const wstring& path, Listing& o) {
     if (isRemote(path)) { remoteList(path, o); return; }
+    if (isServerRoot(path)) { o.path = path; o.items.clear(); o.err = 0; listShares(path, o); return; }
     o.path = path; o.items.clear(); o.err = 0;
     auto add = [&](const wchar_t* n, size_t len, DWORD a, u64 size, u64 mt, u32 id) {
         wstring_view v(n, len); if (v == L"." || v == L"..") return;

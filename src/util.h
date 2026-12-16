@@ -150,6 +150,7 @@ inline bool isZip(wstring_view p) { return p.size() > 6 && !p.compare(0, 6, L"zi
 inline wstring remoteRoot(const wstring& p) { size_t s = remoteScheme(p); return s ? p.substr(0, p.find(L'\\', s)) : L""; }
 inline wstring zipFile(const wstring& p) { wstring f = remoteRoot(p).substr(6); for (auto& c : f) if (c == 0xF05C) c = L'\\'; return f; }  // l'archive elle-même
 inline wstring zipPath(wstring f) { for (auto& c : f) if (c == L'\\') c = 0xF05C; return L"zip:\\\\" + f; }
+inline bool isServerRoot(const wstring& p) { return p.size() > 2 && p.rfind(L"\\\\", 0) == 0 && p.find(L'\\', 2) == wstring::npos && p[2] != L'?' && p[2] != L'.'; }  // « \\serveur » : on y voit ses partages
 inline wstring parentOf(const wstring& p) {
     if (isRemote(p)) { size_t r = remoteRoot(p).size(), i = p.find_last_of(L'\\'); return p.size() > r ? p.substr(0, std::max(i, r)) : isZip(p) ? parentOf(zipFile(p)) : L""; }
     if (p.size() <= 3) return L"";

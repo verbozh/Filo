@@ -21,7 +21,7 @@ $opt = if ($Debug) { '/Od /Zi /MTd /D_DEBUG' } else { '/O2 /GL /Gy /MT /DNDEBUG'
 $link = if ($Debug) { '/DEBUG' } else { '/LTCG /OPT:REF /OPT:ICF' }
 $cc = "cl /nologo /std:c++20 /utf-8 /permissive- /EHsc /W3 /MP $opt"
 $engine = 'src\util.cpp src\lang.cpp src\index.cpp src\search.cpp src\scan.cpp src\watch.cpp'
-$libs = 'user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib'
+$libs = 'user32.lib gdi32.lib shell32.lib ole32.lib advapi32.lib winhttp.lib netapi32.lib'
 
 $cmds = @()
 if (-not $BenchOnly) {

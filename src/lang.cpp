@@ -275,6 +275,7 @@ static const wchar_t* const EN[][2] = {
     {L"Enregistrer ce serveur...", L"Save this server..."},
     {L"Enregistrer le mot de passe", L"Save the password"},
     {L"Enregistrer le mot de passe dans Windows", L"Save the password in Windows"},
+    {L"Entrée : ouvrir", L"Enter: open"},
     {L"Envoi vers {}", L"Uploading to {}"},
     {L"Envoyer ma version", L"Upload my version"},
     {L"Erreur de lecture du disque.", L"Disk read error."},
